@@ -14,6 +14,14 @@ from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 
+from .evidence import ensure_cache, merge_evidence, order_services, prune
+from .multicast import (
+    DiscoveryCollector,
+    _build_mdns_query,
+    _decode_dns_name,
+    probe_mdns,
+    probe_ssdp,
+)
 from .oui import PRIVATE_MAC_LABEL, is_randomized_mac, lookup_vendor, normalize_mac
 
 CATEGORIES = [
@@ -145,155 +153,6 @@ def _ping_one(ip: str, timeout_s: float = 0.7) -> float | None:
         finally:
             s.close()
     return None
-
-
-def _build_mdns_query(name: str, qtype: int = 12) -> bytes:
-    header = struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0)
-    qname = b"".join(bytes([len(p)]) + p.encode("utf-8") for p in name.strip(".").split(".")) + b"\x00"
-    return header + qname + struct.pack("!HH", qtype, 1)
-
-
-def _decode_dns_name(buf: bytes, offset: int) -> tuple[str, int]:
-    labels: list[str] = []
-    jumped = False
-    orig_next = offset
-    seen: set[int] = set()
-    while offset < len(buf):
-        if offset in seen:
-            break
-        seen.add(offset)
-        length = buf[offset]
-        if length == 0:
-            offset += 1
-            if not jumped:
-                orig_next = offset
-            break
-        if (length & 0xC0) == 0xC0:
-            if offset + 1 >= len(buf):
-                break
-            ptr = ((length & 0x3F) << 8) | buf[offset + 1]
-            if not jumped:
-                orig_next = offset + 2
-                jumped = True
-            offset = ptr
-            continue
-        offset += 1
-        labels.append(buf[offset : offset + length].decode("utf-8", errors="ignore"))
-        offset += length
-        if not jumped:
-            orig_next = offset
-    return ".".join(labels), orig_next
-
-
-def probe_mdns(timeout_s: float = 1.0) -> dict[str, dict[str, Any]]:
-    """Active mDNS query for common Bonjour/IoT services; returns {ip: {hostname, services}}."""
-    found: dict[str, dict[str, Any]] = {}
-    queries = [
-        "_services._dns-sd._udp.local",
-        "_airplay._tcp.local",
-        "_hap._tcp.local",
-        "_smb._tcp.local",
-        "_ssh._tcp.local",
-        "_http._tcp.local",
-        "_printer._tcp.local",
-        "_ipp._tcp.local",
-        "_esphomelib._tcp.local",
-        "_googlecast._tcp.local",
-    ]
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setblocking(False)
-        for q in queries:
-            try:
-                sock.sendto(_build_mdns_query(q, 12), ("224.0.0.251", 5353))
-            except Exception:
-                pass
-        deadline = time.monotonic() + timeout_s
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                break
-            r, _, _ = select.select([sock], [], [], min(0.15, rem))
-            if not r:
-                continue
-            try:
-                data, (src_ip, _) = sock.recvfrom(4096)
-            except Exception:
-                break
-            if len(data) < 12:
-                continue
-            _, _, qd, an, ns, ar = struct.unpack_from("!HHHHHH", data, 0)
-            off = 12
-            for _ in range(qd):
-                _, off = _decode_dns_name(data, off)
-                off += 4
-            entry = found.setdefault(src_ip, {"hostname": "", "services": []})
-            for _ in range(an + ns + ar):
-                if off >= len(data):
-                    break
-                rname, off = _decode_dns_name(data, off)
-                if off + 10 > len(data):
-                    break
-                rtype, _rclass, _ttl, rdlen = struct.unpack_from("!HHIH", data, off)
-                off += 10
-                rdata_off = off
-                off += rdlen
-                if rtype == 12:  # PTR
-                    target, _ = _decode_dns_name(data, rdata_off)
-                    if target and target not in entry["services"]:
-                        entry["services"].append(target)
-                elif rtype == 1 and rdlen == 4:  # A record
-                    if rname.endswith(".local") and not entry["hostname"]:
-                        entry["hostname"] = rname[:-6]
-    except Exception:
-        pass
-    finally:
-        sock.close()
-    return found
-
-
-def probe_ssdp(timeout_s: float = 0.9) -> dict[str, dict[str, Any]]:
-    """SSDP / UPnP M-SEARCH discovery; returns {ip: {server, services}}."""
-    found: dict[str, dict[str, Any]] = {}
-    req = (
-        "M-SEARCH * HTTP/1.1\r\n"
-        "HOST: 239.255.255.250:1900\r\n"
-        "MAN: \"ssdp:discover\"\r\n"
-        "MX: 1\r\n"
-        "ST: ssdp:all\r\n\r\n"
-    ).encode("ascii")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    try:
-        sock.setblocking(False)
-        sock.sendto(req, ("239.255.255.250", 1900))
-        deadline = time.monotonic() + timeout_s
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                break
-            r, _, _ = select.select([sock], [], [], min(0.15, rem))
-            if not r:
-                continue
-            try:
-                data, (src_ip, _) = sock.recvfrom(4096)
-            except Exception:
-                break
-            text = data.decode("utf-8", errors="ignore")
-            entry = found.setdefault(src_ip, {"server": "", "services": []})
-            for line in text.splitlines():
-                low = line.lower()
-                if low.startswith("server:") and not entry["server"]:
-                    entry["server"] = line.split(":", 1)[1].strip()
-                elif low.startswith("st:"):
-                    st = line.split(":", 1)[1].strip()
-                    if st and st not in entry["services"]:
-                        entry["services"].append(st)
-    except Exception:
-        pass
-    finally:
-        sock.close()
-    return found
 
 
 def probe_netbios_name(ip: str, timeout_s: float = 0.35) -> str:
@@ -588,10 +447,14 @@ def classify_device(
     return "未知", "暂未匹配到明确指纹"
 
 
+MIN_DISCOVERY_S = 1.0
+
+
 def scan_lan(
     iface_info: dict[str, Any],
     progress_cb: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    store: Any = None,
 ) -> list[dict[str, Any]]:
     """Full non-root LAN scan for a given interface dict from netinfo.list_interfaces()."""
     iface = iface_info.get("iface", "")
@@ -615,140 +478,235 @@ def scan_lan(
 
     report(0.05, f"探活 {len(hosts)} 个地址...")
     rtts: dict[str, float] = {}
+    started = time.monotonic()
+    collector = DiscoveryCollector(local_ip=local_ip)
+    threads = [
+        threading.Thread(target=probe_mdns, kwargs={"timeout_s": 300.0, "collector": collector}, daemon=True),
+        threading.Thread(target=probe_ssdp, kwargs={"timeout_s": 300.0, "collector": collector}, daemon=True),
+    ]
 
-    # Start mDNS & SSDP discovery in background while ping sweep runs
-    mdns_res: dict[str, dict[str, Any]] = {}
-    ssdp_res: dict[str, dict[str, Any]] = {}
+    def stop_listeners() -> None:
+        collector.stop_event.set()
+        for t in threads:
+            if t.is_alive():
+                t.join(timeout=0.5)
 
-    def _run_mdns() -> None:
-        mdns_res.update(probe_mdns(timeout_s=1.2))
+    def cancelled() -> bool:
+        return bool(cancel_event and cancel_event.is_set())
 
-    def _run_ssdp() -> None:
-        ssdp_res.update(probe_ssdp(timeout_s=1.0))
-
-    t_mdns = threading.Thread(target=_run_mdns, daemon=True)
-    t_ssdp = threading.Thread(target=_run_ssdp, daemon=True)
-    t_mdns.start()
-    t_ssdp.start()
-
-    # Phase 1: Concurrent ping/TCP sweep
-    done = 0
-    total = max(1, len(hosts))
-    with ThreadPoolExecutor(max_workers=40) as ex:
-        futs = {ex.submit(_ping_one, ip): ip for ip in hosts if ip != local_ip}
-        for fut in as_completed(futs):
-            if cancel_event and cancel_event.is_set():
-                break
-            ip = futs[fut]
-            done += 1
-            try:
-                rtt = fut.result()
-                if rtt is not None:
-                    rtts[ip] = rtt
-            except Exception:
-                pass
-            if done % 16 == 0 or done == len(futs):
-                report(0.08 + 0.48 * (done / total), f"探活 {done}/{len(futs)} (发现 {len(rtts)})")
-
-    t_mdns.join(timeout=1.5)
-    t_ssdp.join(timeout=1.5)
-
-    if cancel_event and cancel_event.is_set():
-        return []
-
-    # Phase 2: Read kernel ARP / neighbor table
-    report(0.60, "读取邻居表(ARP)...")
-    neigh = read_neighbor_table(iface=iface or None)
-
-    alive_ips: set[str] = set(rtts.keys()) | set(neigh.keys()) | set(mdns_res.keys()) | set(ssdp_res.keys())
-    if local_ip:
-        alive_ips.add(local_ip)
-    if gateway_ip:
-        alive_ips.add(gateway_ip)
-
-    # Filter to same subnet if possible
     try:
-        net_check = ipaddress.IPv4Network(subnet_str, strict=False)
-        alive_ips = {ip for ip in alive_ips if ipaddress.IPv4Address(ip) in net_check}
-    except Exception:
-        pass
+        for t in threads:
+            t.start()
 
-    sorted_ips = sorted(alive_ips, key=lambda x: tuple(int(p) for p in x.split(".")))
-    report(0.66, f"识别 {len(sorted_ips)} 台设备指纹...")
-
-    # Phase 3 & 4: Enrich each host (hostname, NetBIOS, key ports, classification)
-    def _enrich(ip: str) -> dict[str, Any]:
-        mac = local_mac if ip == local_ip else neigh.get(ip, "")
-        vendor = lookup_vendor(mac)
-        md = mdns_res.get(ip, {})
-        sd = ssdp_res.get(ip, {})
-        hostname = md.get("hostname", "")
-        from_netbios = False
-        if not hostname:
-            try:
-                old_to = socket.getdefaulttimeout()
-                socket.setdefaulttimeout(0.35)
+        # Phase 1: Concurrent ping/TCP sweep; discovery listens during this and later phases.
+        done = 0
+        total = max(1, len(hosts))
+        with ThreadPoolExecutor(max_workers=40) as ex:
+            futs = {ex.submit(_ping_one, ip): ip for ip in hosts if ip != local_ip}
+            for fut in as_completed(futs):
+                if cancelled():
+                    break
+                ip = futs[fut]
+                done += 1
                 try:
-                    hn, _, _ = socket.gethostbyaddr(ip)
-                    if hn and hn != ip:
-                        hostname = hn.rstrip(".")
-                finally:
-                    socket.setdefaulttimeout(old_to)
-            except Exception:
-                pass
-        if not hostname and ip != local_ip:
-            hostname = probe_netbios_name(ip)
-            from_netbios = bool(hostname)
-        if not hostname and ip == local_ip:
-            hostname = socket.gethostname()
+                    rtt = fut.result()
+                    if rtt is not None:
+                        rtts[ip] = rtt
+                        collector.request_reverse(ip)
+                except Exception:
+                    pass
+                if done % 16 == 0 or done == len(futs):
+                    report(0.08 + 0.48 * (done / total), f"探活 {done}/{len(futs)} (发现 {len(rtts)})")
 
-        open_ports = probe_key_ports(ip) if not (cancel_event and cancel_event.is_set()) else []
-        services = list(md.get("services", [])) + list(sd.get("services", []))
-        # Keep strong gateway evidence within the services retained in scan history.
-        services.sort(key=lambda service: not bool(_gateway_service([service])))
-        ssdp_srv = sd.get("server", "")
+        if cancelled():
+            return []
 
-        cat, reason = classify_device(
-            ip=ip,
-            mac=mac,
-            vendor=vendor,
-            hostname=hostname,
-            open_ports=open_ports,
-            services=services,
-            ssdp_server=ssdp_srv,
-            gateway_ip=gateway_ip,
-            netbios=from_netbios,
-        )
-        if ip == local_ip:
-            vendor, cat, reason = local_device_identity(vendor, iface)
-        return {
-            "ip": ip,
-            "mac": mac,
-            "vendor": vendor,
-            "hostname": hostname,
-            "category": cat,
-            "reason": reason,
-            "rtt_ms": rtts.get(ip, 0.0 if ip == local_ip else None),
-            "open_ports": open_ports,
-            "services": services[:8],
-            "ssdp_server": ssdp_srv,
-            "hostname_source": "netbios" if from_netbios else "",
-            "is_local": ip == local_ip,
-            "is_gateway": ip == gateway_ip,
-        }
+        # Phase 2: Read kernel ARP / neighbor table
+        report(0.60, "读取邻居表(ARP)...")
+        neigh = read_neighbor_table(iface=iface or None)
+        md_initial, sd_initial = collector.snapshot()
+        alive_ips: set[str] = set(rtts.keys()) | set(neigh.keys()) | set(md_initial.keys()) | set(sd_initial.keys())
+        if local_ip:
+            alive_ips.add(local_ip)
+        if gateway_ip:
+            alive_ips.add(gateway_ip)
 
-    devices: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=16) as ex:
-        futs = [ex.submit(_enrich, ip) for ip in sorted_ips]
-        idx = 0
-        for fut in as_completed(futs):
-            idx += 1
+        def in_subnet(ip: str) -> bool:
             try:
-                devices.append(fut.result())
+                return ipaddress.IPv4Address(ip) in net
+            except (ValueError, UnboundLocalError):
+                return False
+
+        if hosts:
+            alive_ips = {ip for ip in alive_ips if in_subnet(ip)}
+        else:
+            # Preserve the previous filtering behavior for invalid subnet input.
+            try:
+                check = ipaddress.IPv4Network(subnet_str, strict=False)
+                alive_ips = {ip for ip in alive_ips if ipaddress.IPv4Address(ip) in check}
             except Exception:
                 pass
-            report(0.66 + 0.32 * (idx / max(1, len(sorted_ips))), f"识别指纹 {idx}/{len(sorted_ips)}")
 
-    devices.sort(key=lambda d: (not d.get("is_local", False), tuple(int(p) for p in d["ip"].split("."))))
-    report(1.0, f"扫描完成，共 {len(devices)} 台设备")
-    return devices
+        sorted_ips = sorted(alive_ips, key=lambda x: tuple(int(p) for p in x.split(".")))
+        for ip in sorted_ips:
+            if ip != local_ip:
+                collector.request_reverse(ip)
+        report(0.66, f"识别 {len(sorted_ips)} 台设备指纹...")
+
+        # Phase 3: Collect hostnames and ports.
+        def _enrich(ip: str) -> dict[str, Any]:
+            mac = local_mac if ip == local_ip else neigh.get(ip, "")
+            vendor = lookup_vendor(mac)
+            hostname = collector.hostname(ip)
+            hostname_source = "mdns" if hostname else ""
+            if not hostname:
+                try:
+                    old_to = socket.getdefaulttimeout()
+                    socket.setdefaulttimeout(0.35)
+                    try:
+                        hn, _, _ = socket.gethostbyaddr(ip)
+                        if hn and hn != ip:
+                            hostname = hn.rstrip(".")
+                            hostname_source = "dns"
+                    finally:
+                        socket.setdefaulttimeout(old_to)
+                except Exception:
+                    pass
+            if not hostname:
+                hostname = collector.hostname(ip)
+                if hostname:
+                    hostname_source = "mdns"
+            if not hostname and ip != local_ip:
+                hostname = probe_netbios_name(ip)
+                if hostname:
+                    hostname_source = "netbios"
+            if not hostname and ip == local_ip:
+                hostname = socket.gethostname()
+                hostname_source = "local"
+
+            open_ports = probe_key_ports(ip) if not cancelled() else []
+            return {
+                "ip": ip,
+                "mac": mac,
+                "vendor": vendor,
+                "hostname": hostname,
+                "hostname_source": hostname_source,
+                "rtt_ms": rtts.get(ip, 0.0 if ip == local_ip else None),
+                "open_ports": open_ports,
+                "is_local": ip == local_ip,
+                "is_gateway": ip == gateway_ip,
+            }
+
+        devices: list[dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=16) as ex:
+            futs = [ex.submit(_enrich, ip) for ip in sorted_ips]
+            idx = 0
+            for fut in as_completed(futs):
+                idx += 1
+                try:
+                    devices.append(fut.result())
+                except Exception:
+                    pass
+                if not cancelled():
+                    report(0.66 + 0.32 * (idx / max(1, len(sorted_ips))), f"识别指纹 {idx}/{len(sorted_ips)}")
+
+        if cancelled():
+            return []
+
+        # Very small networks can finish almost immediately; give discovery a brief minimum window.
+        remaining = MIN_DISCOVERY_S - (time.monotonic() - started)
+        if remaining > 0 and hosts:
+            if cancel_event is not None:
+                cancel_event.wait(remaining)
+            else:
+                time.sleep(remaining)
+        stop_listeners()
+        if cancelled():
+            return []
+
+        # Phase 4: Use all replies received through the end of the scan.
+        mdns_res, ssdp_res = collector.snapshot()
+        seen = {d["ip"] for d in devices}
+        for ip in sorted(set(mdns_res) | set(ssdp_res), key=lambda x: tuple(int(p) for p in x.split("."))):
+            if ip not in seen and ip not in alive_ips and (not hosts or in_subnet(ip)):
+                # A device that first appeared late is retained without starting another probe round.
+                mac = neigh.get(ip, "")
+                devices.append({
+                    "ip": ip,
+                    "mac": mac,
+                    "vendor": lookup_vendor(mac),
+                    "hostname": "",
+                    "hostname_source": "",
+                    "rtt_ms": None,
+                    "open_ports": [],
+                    "is_local": False,
+                    "is_gateway": False,
+                })
+
+        now = time.time()
+        cache = ensure_cache(store, now) if store is not None else None
+        for d in devices:
+            ip = d["ip"]
+            md = mdns_res.get(ip, {})
+            sd = ssdp_res.get(ip, {})
+            hostname = d["hostname"]
+            source = d["hostname_source"]
+            if not hostname and md.get("hostname"):
+                hostname = md["hostname"]
+                source = "mdns"
+            fresh = {
+                "hostname": hostname,
+                "hostname_source": source,
+                "mdns_services": list(md.get("services", [])),
+                "ssdp_services": list(sd.get("services", [])),
+                "ssdp_server": sd.get("server", ""),
+                "ssdp_location": sd.get("location", ""),
+            }
+            if cache is not None:
+                ev = merge_evidence(cache, ip, d["mac"], fresh, now)
+            else:
+                ev = {
+                    "hostname": hostname,
+                    "hostname_source": source,
+                    "services": order_services(fresh["mdns_services"] + fresh["ssdp_services"]),
+                    "ssdp_server": fresh["ssdp_server"],
+                    "ssdp_location": fresh["ssdp_location"],
+                    "historical": [],
+                }
+            services = ev["services"]
+            cat, reason = classify_device(
+                ip=ip,
+                mac=d["mac"],
+                vendor=d["vendor"],
+                hostname=ev["hostname"],
+                open_ports=d["open_ports"],
+                services=services,
+                ssdp_server=ev["ssdp_server"],
+                gateway_ip=gateway_ip,
+                netbios=ev["hostname_source"] == "netbios",
+            )
+            if d["is_local"]:
+                d["vendor"], cat, reason = local_device_identity(d["vendor"], iface)
+            historical = list(ev["historical"])
+            if historical:
+                reason = "历史记录：" + reason
+            d.update({
+                "hostname": ev["hostname"],
+                "hostname_source": ev["hostname_source"],
+                "category": cat,
+                "reason": reason,
+                "services": services[:8],
+                "ssdp_server": ev["ssdp_server"],
+                "historical_evidence": historical,
+            })
+            if ev["ssdp_location"]:
+                d["ssdp_location"] = ev["ssdp_location"]
+
+        if cache is not None:
+            prune(cache, now)
+
+        devices.sort(key=lambda d: (not d.get("is_local", False), tuple(int(p) for p in d["ip"].split("."))))
+        report(1.0, f"扫描完成，共 {len(devices)} 台设备")
+        return devices
+    finally:
+        stop_listeners()

@@ -11,6 +11,7 @@ A pure **non-root** LAN device detector & network toolbox built for **M5Stack Ca
   - 支持有线网口 / Wi-Fi 网卡一键切换；
   - 并发 Ping + 轻量 TCP 探活 + 读取内核邻居表（`ip neigh` / `/proc/net/arp`）；
   - 并行发起 **mDNS/Bonjour**、**SSDP/UPnP**、**NetBIOS** 与反向 DNS 查询 + 内置离线 MAC 厂商库（OUI）+ 随机隐私 MAC 识别；
+  - 扫描全程持续收集重复发送的 mDNS/SSDP 响应；缺少本次响应时沿用已保存的设备信息，并在分类依据中标注 **历史记录**；
   - 自动分类：**路由器/网关、电脑、手机/平板、IoT、摄像头、NAS/服务器、打印机、未知**，并给出分类依据；
   - **新增/陌生设备高亮**（红色 `NEW` 标签），与上次扫描自动对比新增与离线设备。
 - **7 合 1 网络工具箱 / 7-in-1 Network Toolbox**：

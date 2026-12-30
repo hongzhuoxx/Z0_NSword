@@ -331,7 +331,7 @@ class NetSwordUI(WifiUIMixin):
                         self.scan_progress = pct
                         self.scan_msg = msg
 
-                devs = scan_lan(iface_info, progress_cb=_cb, cancel_event=self._scan_cancel)
+                devs = scan_lan(iface_info, progress_cb=_cb, cancel_event=self._scan_cancel, store=self.store)
                 if not self._scan_cancel.is_set():
                     rec = self.store.record_scan(iface_info.get("iface", ""), iface_info.get("subnet", ""), devs)
                     with self._lock:
@@ -1256,7 +1256,7 @@ class NetSwordUI(WifiUIMixin):
             "ok": True, "status": 200, "reason": "OK", "body_bytes": 318,
             "timings": {"dns_ms": 6.2, "connect_ms": 14.5, "tls_ms": 29.1, "ttfb_ms": 48.3, "total_ms": 98.1},
             "cert": {"issuer": "Amazon / DigiCert", "days_left": 142},
-            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.3"\n  }\n}',
+            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.4"\n  }\n}',
         }
 
     def run(self) -> None:

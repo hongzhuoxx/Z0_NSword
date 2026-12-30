@@ -82,6 +82,7 @@ class TestV013Classification(unittest.TestCase):
             probe_netbios_name=mock.Mock(return_value="ZXOFFICE"),
             probe_key_ports=mock.Mock(return_value=[22, 80]),
         ), mock.patch.object(discovery.socket, "gethostbyaddr", side_effect=OSError), \
+             mock.patch.object(discovery, "MIN_DISCOVERY_S", 0), \
              mock.patch.object(discovery.socket, "gethostname", return_value="zx-zero"):
             return discovery.scan_lan(iface)
 

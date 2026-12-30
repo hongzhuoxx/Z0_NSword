@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="0.1.3"
+VERSION="0.1.4"
 PKG_NAME="netsword_${VERSION}_arm64.deb"
 STAGE="${ROOT_DIR}/pkg_stage_tmp"
 
