@@ -1,0 +1,240 @@
+"""XDG-compliant local persistence for Z0_NetSword (~/.local/share/netsword)."""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+
+def get_data_dir() -> Path:
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) if xdg else (Path.home() / ".local" / "share")
+    d = base / "netsword"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_export_dir() -> Path:
+    d = Path.home() / "netsword-exports"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+class Store:
+    def __init__(self, data_dir: Path | None = None) -> None:
+        self.dir = data_dir or get_data_dir()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.state_path = self.dir / "state.json"
+        self.scans_path = self.dir / "scans.json"
+        self.state: dict[str, Any] = self._load_json(self.state_path, {
+            "known_devices": {},
+            "notes": {},
+            "history": {
+                "ping": ["192.168.1.1", "223.5.5.5", "1.1.1.1"],
+                "port": ["192.168.1.1"],
+                "tcp_host": ["127.0.0.1"],
+                "tcp_port": ["8080", "9000"],
+                "http_url": ["https://httpbin.org/get", "http://192.168.1.1/"],
+                "dns": ["example.com", "github.com", "baidu.com"],
+                "trace": ["223.5.5.5", "1.1.1.1"],
+            },
+            "http_favorites": [
+                {"name": "网关首页", "method": "GET", "url": "http://192.168.1.1/", "headers": "", "body": ""},
+                {"name": "HTTPBin测试", "method": "GET", "url": "https://httpbin.org/get", "headers": "", "body": ""},
+            ],
+        })
+        self.scans: list[dict[str, Any]] = self._load_json(self.scans_path, [])
+
+    @staticmethod
+    def _load_json(path: Path, default: Any) -> Any:
+        try:
+            if path.exists():
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(default, dict) and isinstance(data, dict):
+                    merged = dict(default)
+                    merged.update(data)
+                    return merged
+                if isinstance(default, list) and isinstance(data, list):
+                    return data
+        except Exception:
+            pass
+        return json.loads(json.dumps(default))
+
+    def _save_json(self, path: Path, data: Any) -> None:
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+
+    def save(self) -> None:
+        self._save_json(self.state_path, self.state)
+        self._save_json(self.scans_path, self.scans[-30:])
+
+    def device_key(self, dev: dict[str, Any]) -> str:
+        mac = (dev.get("mac") or "").strip().lower()
+        if mac and mac != "00:00:00:00:00:00":
+            return mac
+        return (dev.get("ip") or "").strip()
+
+    def get_note(self, dev: dict[str, Any]) -> str:
+        notes = self.state.get("notes", {})
+        k = self.device_key(dev)
+        return notes.get(k, "") or notes.get(dev.get("ip", ""), "")
+
+    def set_note(self, key: str, note: str) -> None:
+        notes = self.state.setdefault("notes", {})
+        note = note.strip()
+        if note:
+            notes[key.lower()] = note
+        else:
+            notes.pop(key.lower(), None)
+        self.save()
+
+    def record_scan(self, iface: str, subnet: str, devices: list[dict[str, Any]]) -> dict[str, Any]:
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        known = self.state.setdefault("known_devices", {})
+        has_prev = len(known) > 0
+
+        enriched: list[dict[str, Any]] = []
+        for raw in devices:
+            d = dict(raw)
+            k = self.device_key(d)
+            d["key"] = k
+            d["is_new"] = has_prev and (k not in known)
+            d["note"] = self.get_note(d)
+            enriched.append(d)
+
+        for d in enriched:
+            k = d["key"]
+            if not k:
+                continue
+            prev = known.get(k, {})
+            known[k] = {
+                "first_seen": prev.get("first_seen", now),
+                "last_seen": now,
+                "ip": d.get("ip", ""),
+                "mac": d.get("mac", ""),
+                "hostname": d.get("hostname", ""),
+                "vendor": d.get("vendor", ""),
+                "category": d.get("category", "未知"),
+            }
+
+        scan_rec = {
+            "timestamp": now,
+            "iface": iface,
+            "subnet": subnet,
+            "count": len(enriched),
+            "new_count": sum(1 for d in enriched if d.get("is_new")),
+            "devices": enriched,
+        }
+        self.scans.append(scan_rec)
+        if len(self.scans) > 30:
+            self.scans = self.scans[-30:]
+        self.save()
+        return scan_rec
+
+    def diff_latest_vs_previous(self) -> dict[str, Any]:
+        if len(self.scans) < 2:
+            latest = self.scans[-1] if self.scans else None
+            return {
+                "has_prev": False,
+                "latest_ts": latest["timestamp"] if latest else "",
+                "prev_ts": "",
+                "added": [],
+                "offline": [],
+                "unchanged": len(latest["devices"]) if latest else 0,
+            }
+        latest = self.scans[-1]
+        prev = self.scans[-2]
+        for s in reversed(self.scans[:-1]):
+            if s.get("subnet") == latest.get("subnet"):
+                prev = s
+                break
+
+        latest_map = {self.device_key(d): d for d in latest.get("devices", [])}
+        prev_map = {self.device_key(d): d for d in prev.get("devices", [])}
+        added = [d for k, d in latest_map.items() if k not in prev_map]
+        offline = [d for k, d in prev_map.items() if k not in latest_map]
+        unchanged = sum(1 for k in latest_map if k in prev_map)
+        return {
+            "has_prev": True,
+            "latest_ts": latest.get("timestamp", ""),
+            "prev_ts": prev.get("timestamp", ""),
+            "added": added,
+            "offline": offline,
+            "unchanged": unchanged,
+        }
+
+    def get_history(self, key: str) -> list[str]:
+        return list(self.state.setdefault("history", {}).get(key, []))
+
+    def add_history(self, key: str, value: str, max_items: int = 20) -> None:
+        val = value.strip()
+        if not val:
+            return
+        hist = self.state.setdefault("history", {}).setdefault(key, [])
+        if val in hist:
+            hist.remove(val)
+        hist.insert(0, val)
+        if len(hist) > max_items:
+            del hist[max_items:]
+        self.save()
+
+    def get_http_favorites(self) -> list[dict[str, str]]:
+        return list(self.state.setdefault("http_favorites", []))
+
+    def add_http_favorite(self, name: str, method: str, url: str, headers: str = "", body: str = "") -> None:
+        favs = self.state.setdefault("http_favorites", [])
+        favs = [f for f in favs if not (f.get("url") == url and f.get("method") == method)]
+        favs.insert(0, {
+            "name": name.strip() or url[:24],
+            "method": method.upper(),
+            "url": url.strip(),
+            "headers": headers,
+            "body": body,
+        })
+        self.state["http_favorites"] = favs[:30]
+        self.save()
+
+    def delete_http_favorite(self, index: int) -> None:
+        favs = self.state.setdefault("http_favorites", [])
+        if 0 <= index < len(favs):
+            favs.pop(index)
+            self.save()
+
+    def export_scan(self, fmt: str = "json", scan: dict[str, Any] | None = None, out_dir: Path | None = None) -> Path:
+        target = scan or (self.scans[-1] if self.scans else {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "devices": []})
+        export_dir = out_dir or get_export_dir()
+        export_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        if fmt.lower() == "csv":
+            path = export_dir / f"netsword_scan_{stamp}.csv"
+            fields = ["ip", "mac", "vendor", "hostname", "category", "reason", "rtt_ms", "open_ports", "services", "is_new", "note"]
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=fields)
+                w.writeheader()
+                for d in target.get("devices", []):
+                    w.writerow({
+                        "ip": d.get("ip", ""),
+                        "mac": d.get("mac", ""),
+                        "vendor": d.get("vendor", ""),
+                        "hostname": d.get("hostname", ""),
+                        "category": d.get("category", ""),
+                        "reason": d.get("reason", ""),
+                        "rtt_ms": d.get("rtt_ms", ""),
+                        "open_ports": ",".join(str(p) for p in d.get("open_ports", [])),
+                        "services": "; ".join(d.get("services", [])),
+                        "is_new": "1" if d.get("is_new") else "0",
+                        "note": d.get("note", ""),
+                    })
+            return path
+        else:
+            path = export_dir / f"netsword_scan_{stamp}.json"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(target, f, ensure_ascii=False, indent=2)
+            return path

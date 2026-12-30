@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Z0_NetSword
+Exec=/usr/share/APPLaunch/bin/NetSword
+Terminal=false
+Icon=share/images/netsword.png
+Type=Application

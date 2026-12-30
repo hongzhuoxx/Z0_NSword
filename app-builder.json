@@ -1,0 +1,49 @@
+{
+  "package_name": "netsword",
+  "version": "0.1.0",
+  "app_name": "Z0_NetSword",
+  "bin_name": "NetSword",
+  "description": "Z0_NetSword (网络侦探) - Non-root LAN device scanner and network toolbox for M5Stack Cardputer Zero",
+  "store": {
+    "summary": "网络侦探：局域网设备识别与全能非root网络工具箱，支持手机网页端",
+    "description": "Z0_NetSword（网络侦探）是专为 M5Stack Cardputer Zero 打造的纯非 root 局域网设备探测与网络工具箱。\n\n- 局域网设备探测：支持有线/Wi-Fi 切换，结合并发 Ping/TCP 探活、内核 ARP 表、mDNS/Bonjour、SSDP/UPnP、NetBIOS 与离线 MAC 厂商库，自动将设备归类为路由器/网关、电脑、手机/平板、IoT、摄像头、NAS/服务器、打印机、未知，并高亮标注新接入/陌生设备\n- 设备详情与一键联动：查看 IP、MAC、厂商、主机名、分类依据与开放端口，按 P/O/H 直接带入 IP 进入 Ping、端口扫描或 HTTP 测试\n- 6 合 1 网络工具箱：Ping（含实时延迟曲线、丢包、抖动及 TCP-Ping）、端口测试（单端口/范围/预设 + Banner 抓取）、TCP/UDP 客户端与非 root 监听（≥1024）、HTTP 工具（GET/POST/HEAD、DNS/连接/TLS/TTFB/总耗时拆分、JSON 格式化、HTTPS 证书有效期与收藏）、DNS 查询（A/AAAA/CNAME/MX/TXT/PTR）、无 root 路由追踪\n- 历史对比与导出：自动对比上次扫描的新增与离线设备，支持导出 JSON/CSV 报告\n- 临时手机网页端：仅在应用打开时运行于 8089 端口，方便在手机/电脑上查看可排序大表格、给设备打备注、输入长网址与 POST 请求体，退出应用自动停止",
+    "categories": [
+      "System Tools"
+    ],
+    "screenshots": [
+      "store-screenshots/01_overview.png",
+      "store-screenshots/02_devices.png",
+      "store-screenshots/03_device_detail.png",
+      "store-screenshots/04_tools_menu.png",
+      "store-screenshots/05_tool_ping.png",
+      "store-screenshots/06_tool_http.png"
+    ],
+    "icon": "assets/store_icon_256.png",
+    "license": "GPL-3.0-only",
+    "author": {
+      "display_name": "卓哥",
+      "github": "hongzhuoxx"
+    },
+    "share_code": "NSWD",
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": true,
+      "additional_hardware": false,
+      "background_service": false,
+      "external_display": false
+    },
+    "locales": {
+      "zh-CN": {
+        "title": "Z0_NetSword 网络侦探",
+        "summary": "网络侦探：局域网设备识别与全能非root网络工具箱，支持手机网页端"
+      },
+      "en": {
+        "title": "Z0_NetSword",
+        "summary": "LAN device detector & non-root network toolbox with mobile Web UI for Cardputer Zero"
+      }
+    },
+    "source_repo": "https://github.com/hongzhuoxx/Z0_NetSword"
+  }
+}

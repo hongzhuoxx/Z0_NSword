@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Z0_NetSword 网络侦探</title>
+<style>
+:root{--bg:#0d111a;--card:#151c2c;--line:#26324d;--acc:#f97316;--red:#ef4444;--ok:#10b981;--txt:#f1f5f9;--mut:#94a3b8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+header{background:#121827;border-bottom:1px solid var(--line);padding:12px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:10}
+header h1{margin:0;font-size:17px;color:var(--acc)}
+header small{color:var(--mut)}
+nav{display:flex;gap:6px;padding:10px 12px;background:#101522;border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+nav button.active{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
+main{max-width:980px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+input,select,textarea{background:#0b101b;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:13px}
+textarea{width:100%;min-height:70px;font-family:monospace}
+.btn{background:var(--acc);color:#111;border:none;border-radius:6px;padding:7px 13px;font-weight:700;cursor:pointer;text-decoration:none;font-size:13px}
+.btn.sec{background:#23304a;color:var(--txt)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mut);cursor:pointer;user-select:none}
+.pill{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;background:#24324d}
+.pill.new{background:#7f1d1d;color:#fecaca;font-weight:700}
+pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;max-height:360px;font-size:12px;white-space:pre-wrap;word-break:break-all}
+.hidden{display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.stat{background:#0e1524;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.stat b{font-size:18px;display:block;color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Z0_NetSword 网络侦探</h1><small id="netMeta">加载中...</small></div>
+  <small>v0.1.0 · 临时网页端</small>
+</header>
+<nav>
+  <button class="active" onclick="showTab('devices',this)">设备列表</button>
+  <button onclick="showTab('ping',this)">Ping</button>
+  <button onclick="showTab('port',this)">端口测试</button>
+  <button onclick="showTab('http',this)">HTTP工具</button>
+  <button onclick="showTab('tcp',this)">TCP/UDP</button>
+  <button onclick="showTab('dns',this)">DNS/路由</button>
+</nav>
+<main>
+<section id="tab-devices">
+  <div class="card">
+    <div class="row">
+      <select id="ifaceSel"></select>
+      <button class="btn" onclick="triggerScan()">开始扫描</button>
+      <select id="catFilter" onchange="renderDevices()"><option value="">全部分类</option><option value="__NEW__">仅新增/陌生</option></select>
+      <input id="searchBox" placeholder="搜索IP/MAC/厂商/主机名" oninput="renderDevices()" style="flex:1;min-width:150px">
+      <a class="btn sec" href="/api/export?fmt=csv" target="_blank">导出CSV</a>
+      <a class="btn sec" href="/api/export?fmt=json" target="_blank">导出JSON</a>
+    </div>
+    <div id="scanMsg" style="color:var(--mut);font-size:12px"></div>
+    <div class="grid" id="catStats" style="margin-top:8px"></div>
+  </div>
+  <div class="card" style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th onclick="sortBy('ip')">IP ↕</th>
+        <th onclick="sortBy('category')">类型 ↕</th>
+        <th onclick="sortBy('vendor')">厂商/主机名 ↕</th>
+        <th>MAC</th>
+        <th onclick="sortBy('rtt_ms')">延迟 ↕</th>
+        <th>端口</th>
+        <th>操作</th>
+      </tr></thead>
+      <tbody id="devBody"></tbody>
+    </table>
+  </div>
+  <div class="card hidden" id="devDetail"></div>
+</section>
+<section id="tab-ping" class="hidden">
+  <div class="card">
+    <div class="row">
+      <input id="pingTarget" placeholder="IP 或 域名" value="192.168.1.1" style="flex:1">
+      <select id="pingMode"><option value="icmp">ICMP Ping</option><option value="tcp">TCP Ping</option></select>
+      <input id="pingPort" value="80" style="width:72px" title="TCP端口">
+      <input id="pingCount" value="5" style="width:60px" title="次数">
+      <button class="btn" onclick="doPing()">开始Ping</button>
+    </div>
+    <pre id="pingOut">等待测试...</pre>
+  </div>
+</section>
+<section id="tab-port" class="hidden">
+  <div class="card">
+    <div class="row">
+      <input id="portHost" placeholder="目标 IP/域名" value="127.0.0.1" style="flex:1">
+      <input id="portSpec" placeholder="如 80,443 或 80-90 或 常用" value="常用" style="flex:1">
+      <button class="btn" onclick="doPort()">开始扫描</button>
+    </div>
+    <div class="row" id="portPresets"></div>
+    <pre id="portOut">等待测试...</pre>
+  </div>
+</section>
+<section id="tab-http" class="hidden">
+  <div class="card">
+    <div class="row">
+      <select id="httpMethod"><option>GET</option><option>POST</option><option>HEAD</option></select>
+      <input id="httpUrl" placeholder="https://example.com/api" value="https://httpbin.org/get" style="flex:1">
+      <button class="btn" onclick="doHttp()">发送请求</button>
+      <button class="btn sec" onclick="saveFav()">收藏</button>
+    </div>
+    <div class="row"><textarea id="httpHeaders" placeholder="请求头，每行一个，如 Authorization: Bearer xxx"></textarea></div>
+    <div class="row"><textarea id="httpBody" placeholder="POST 请求体（JSON 或文本）"></textarea></div>
+    <div class="row" id="httpFavs"></div>
+    <pre id="httpOut">等待请求...</pre>
+  </div>
+</section>
+<section id="tab-tcp" class="hidden">
+  <div class="card">
+    <div class="row">
+      <input id="tcpHost" value="127.0.0.1" placeholder="目标IP" style="width:140px">
+      <input id="tcpPort" value="8080" placeholder="端口" style="width:80px">
+      <button class="btn" onclick="tcpAct('connect')">TCP连接</button>
+      <button class="btn sec" onclick="tcpAct('disconnect')">断开</button>
+      <button class="btn sec" onclick="tcpAct('listen')">TCP监听(&gt;=1024)</button>
+      <button class="btn sec" onclick="tcpAct('stop_server')">停监听</button>
+      <button class="btn sec" onclick="tcpAct('udp_listen')">UDP监听</button>
+    </div>
+    <div class="row">
+      <input id="tcpData" placeholder="发送内容 (文本或 01 02 aa bb)" style="flex:1">
+      <label><input type="checkbox" id="tcpHex"> HEX</label>
+      <label><input type="checkbox" id="tcpCrlf" checked> CRLF</label>
+      <button class="btn" onclick="tcpAct('send')">TCP发送</button>
+      <button class="btn sec" onclick="tcpAct('udp_send')">UDP发送</button>
+    </div>
+    <pre id="tcpOut">等待操作...</pre>
+  </div>
+</section>
+<section id="tab-dns" class="hidden">
+  <div class="card">
+    <div class="row">
+      <input id="dnsName" value="example.com" placeholder="域名或IP(PTR)" style="flex:1">
+      <select id="dnsType"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>PTR</option></select>
+      <select id="dnsSrv"></select>
+      <button class="btn" onclick="doDns()">DNS查询</button>
+    </div>
+    <pre id="dnsOut">等待查询...</pre>
+  </div>
+  <div class="card">
+    <div class="row">
+      <input id="traceTarget" value="223.5.5.5" placeholder="路由追踪目标 IP/域名" style="flex:1">
+      <button class="btn" onclick="doTrace()">开始路由追踪</button>
+    </div>
+    <pre id="traceOut">等待追踪...</pre>
+  </div>
+</section>
+</main>
+<script>
+var STATE={devices:[],ifaces:[],scan_running:false,scan_msg:"",http_favorites:[]};
+var SORT={col:"ip",asc:true};
+function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function showTab(id,btn){document.querySelectorAll("main section").forEach(function(s){s.classList.add("hidden");});document.getElementById("tab-"+id).classList.remove("hidden");document.querySelectorAll("nav button").forEach(function(b){b.classList.remove("active");});if(btn)btn.classList.add("active");}
+function ipNum(ip){return (ip||"").split(".").reduce(function(a,b){return a*256+Number(b||0);},0);}
+function sortBy(col){SORT.asc=(SORT.col===col)?!SORT.asc:true;SORT.col=col;renderDevices();}
+async function loadState(){
+  var r=await fetch("/api/state"); STATE=await r.json();
+  var sel=document.getElementById("ifaceSel");
+  if(!sel.options.length && STATE.ifaces.length){
+    STATE.ifaces.forEach(function(f,i){var o=document.createElement("option");o.value=i;o.text=f.label+" "+f.iface+" ("+f.ip+")";sel.add(o);});
+  }
+  var cur=STATE.ifaces[sel.value||0];
+  document.getElementById("netMeta").textContent=cur?(cur.iface+" "+cur.ip+" · 网关 "+(cur.gateway||"-")):"无活动网卡";
+  document.getElementById("scanMsg").textContent=STATE.scan_running?("扫描中 "+Math.round((STATE.scan_progress||0)*100)+"% - "+STATE.scan_msg):(STATE.scan_msg||"就绪");
+  renderStats(); renderDevices(); renderFavs();
+}
+function renderStats(){
+  var cnt={}; (STATE.devices||[]).forEach(function(d){cnt[d.category]=(cnt[d.category]||0)+1;});
+  var newCnt=(STATE.devices||[]).filter(function(d){return d.is_new;}).length;
+  var html="<div class='stat'><b>"+(STATE.devices||[]).length+"</b>总设备</div><div class='stat'><b style='color:#ef4444'>"+newCnt+"</b>新增/陌生</div>";
+  Object.keys(cnt).forEach(function(k){html+="<div class='stat'><b>"+cnt[k]+"</b>"+esc(k)+"</div>";});
+  document.getElementById("catStats").innerHTML=html;
+}
+function renderDevices(){
+  var cf=document.getElementById("catFilter").value;
+  var q=document.getElementById("searchBox").value.trim().toLowerCase();
+  var list=(STATE.devices||[]).slice();
+  if(cf==="__NEW__") list=list.filter(function(d){return d.is_new;});
+  else if(cf) list=list.filter(function(d){return d.category===cf;});
+  if(q) list=list.filter(function(d){return (d.ip+" "+d.mac+" "+d.vendor+" "+d.hostname+" "+(d.note||"")).toLowerCase().indexOf(q)>=0;});
+  list.sort(function(a,b){
+    var va=a[SORT.col],vb=b[SORT.col];
+    if(SORT.col==="ip"){va=ipNum(va);vb=ipNum(vb);}
+    if(va==null) va=99999; if(vb==null) vb=99999;
+    return SORT.asc?(va>vb?1:-1):(va<vb?1:-1);
+  });
+  document.getElementById("devBody").innerHTML=list.map(function(d){
+    return "<tr><td><b>"+esc(d.ip)+"</b> "+(d.is_new?"<span class='pill new'>NEW</span>":"")+"</td>"+
+      "<td><span class='pill'>"+esc(d.category)+"</span></td>"+
+      "<td>"+(d.note?"<b>["+esc(d.note)+"]</b> ":"")+esc(d.hostname||d.vendor||"-")+"<br><small style='color:var(--mut)'>"+esc(d.vendor||"")+"</small></td>"+
+      "<td><code>"+esc(d.mac||"-")+"</code></td>"+
+      "<td>"+(d.rtt_ms!=null?(d.rtt_ms+"ms"):"-")+"</td>"+
+      "<td>"+esc((d.open_ports||[]).slice(0,5).join(","))+"</td>"+
+      "<td><button class='btn sec' onclick=\"showDetail('"+esc(d.ip)+"')\">详情</button> "+
+      "<button class='btn sec' onclick=\"jumpTool('ping','"+esc(d.ip)+"')\">Ping</button> "+
+      "<button class='btn sec' onclick=\"jumpTool('port','"+esc(d.ip)+"')\">端口</button> "+
+      "<button class='btn sec' onclick=\"jumpTool('http','http://"+esc(d.ip)+"/')\">HTTP</button></td></tr>";
+  }).join("")||"<tr><td colspan='7' style='color:var(--mut)'>暂无扫描结果，请点击开始扫描</td></tr>";
+}
+function showDetail(ip){
+  var d=(STATE.devices||[]).find(function(x){return x.ip===ip;}); if(!d) return;
+  var el=document.getElementById("devDetail"); el.classList.remove("hidden");
+  el.innerHTML="<h3>设备详情："+esc(d.ip)+" "+(d.is_new?"<span class='pill new'>NEW</span>":"")+"</h3>"+
+    "<p>MAC: <code>"+esc(d.mac||"-")+"</code> · 厂商: "+esc(d.vendor||"-")+" · 主机名: "+esc(d.hostname||"-")+"</p>"+
+    "<p>识别类型: <b>"+esc(d.category)+"</b>（依据："+esc(d.reason||"-")+"）</p>"+
+    "<p>开放端口: "+esc((d.open_ports||[]).join(", ")||"无")+" · 服务: "+esc((d.services||[]).join("; ")||"无")+"</p>"+
+    "<div class='row'><input id='noteInput' value='"+esc(d.note||"")+"' placeholder='自定义备注' style='flex:1'>"+
+    "<button class='btn' onclick=\"saveNote('"+esc(d.key||d.ip)+"')\">保存备注</button></div>";
+}
+async function saveNote(key){var note=document.getElementById("noteInput").value;await fetch("/api/note",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key:key,note:note})});loadState();}
+function jumpTool(t,val){var idx={ping:1,port:2,http:3}[t];showTab(t,document.querySelectorAll("nav button")[idx]);if(t==="ping")document.getElementById("pingTarget").value=val;if(t==="port")document.getElementById("portHost").value=val;if(t==="http")document.getElementById("httpUrl").value=val;}
+async function triggerScan(){var idx=Number(document.getElementById("ifaceSel").value||0);await fetch("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({iface_idx:idx})});setTimeout(loadState,400);}
+async function doPing(){document.getElementById("pingOut").textContent="Ping 测试中...";var r=await fetch("/api/ping",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target:document.getElementById("pingTarget").value,mode:document.getElementById("pingMode").value,tcp_port:Number(document.getElementById("pingPort").value||80),count:Number(document.getElementById("pingCount").value||4)})});var d=await r.json();document.getElementById("pingOut").textContent="目标: "+d.target+" ("+String(d.mode||"").toUpperCase()+")\n发送: "+d.sent+" 收到: "+d.received+" 丢包: "+d.loss_pct+"%\n最小/平均/最大/抖动: "+d.min_ms+"/"+d.avg_ms+"/"+d.max_ms+"/"+d.jitter_ms+" ms\n\n"+(d.lines||[]).join("\n");}
+async function doPort(){document.getElementById("portOut").textContent="端口扫描中...";var r=await fetch("/api/ports",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({host:document.getElementById("portHost").value,spec:document.getElementById("portSpec").value})});var d=await r.json();if(d.error){document.getElementById("portOut").textContent="错误: "+d.error;return;}var lines=(d.results||[]).map(function(x){return String(x.port).padEnd(6)+" "+x.state.padEnd(4)+" "+x.service.padEnd(10)+" "+x.rtt_ms+"ms "+x.banner;});document.getElementById("portOut").textContent="目标: "+d.host+" ("+d.resolved_ip+") 共"+d.total+"个 | 开放:"+d.open_count+" 关闭:"+d.closed_count+" 无响应:"+d.timeout_count+"\n\n"+lines.join("\n");}
+async function doHttp(){document.getElementById("httpOut").textContent="请求中...";var r=await fetch("/api/http",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({method:document.getElementById("httpMethod").value,url:document.getElementById("httpUrl").value,headers:document.getElementById("httpHeaders").value,body:document.getElementById("httpBody").value})});var d=await r.json();if(!d.ok){document.getElementById("httpOut").textContent="失败: "+d.error;return;}var t=d.timings||{};var cert=(d.cert&&d.cert.issuer)?("\nTLS证书: "+d.cert.issuer+" (剩余 "+d.cert.days_left+" 天)"):"";var hdrs=(d.headers||[]).map(function(p){return p[0]+": "+p[1];}).join("\n");document.getElementById("httpOut").textContent="HTTP "+d.status+" "+d.reason+" ("+d.ip+")"+cert+"\n耗时(ms): DNS "+t.dns_ms+" | 连接 "+t.connect_ms+" | TLS "+t.tls_ms+" | TTFB "+t.ttfb_ms+" | 总计 "+t.total_ms+"\n\n--- 响应头 ---\n"+hdrs+"\n\n--- 正文 ("+d.body_bytes+"B) ---\n"+d.body_preview;}
+function renderFavs(){document.getElementById("httpFavs").innerHTML=(STATE.http_favorites||[]).map(function(f,i){return "<button class='btn sec' onclick='useFav("+i+")'>"+esc(f.method+" "+f.name)+"</button>";}).join("");}
+function useFav(i){var f=STATE.http_favorites[i];if(!f)return;document.getElementById("httpMethod").value=f.method;document.getElementById("httpUrl").value=f.url;document.getElementById("httpHeaders").value=f.headers||"";document.getElementById("httpBody").value=f.body||"";}
+async function saveFav(){var u=document.getElementById("httpUrl").value;await fetch("/api/http_fav",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:u.replace(/^https?:\/\//,"").slice(0,22),method:document.getElementById("httpMethod").value,url:u,headers:document.getElementById("httpHeaders").value,body:document.getElementById("httpBody").value})});loadState();}
+async function tcpAct(action){var r=await fetch("/api/tcp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action,host:document.getElementById("tcpHost").value,port:Number(document.getElementById("tcpPort").value||8080),data:document.getElementById("tcpData").value,hex:document.getElementById("tcpHex").checked,crlf:document.getElementById("tcpCrlf").checked})});var d=await r.json();renderTcp(d.status);}
+function renderTcp(st){if(!st)return;var head="TCP客户端: "+(st.tcp_connected?st.tcp_peer:"未连接")+" | TCP监听: "+(st.tcp_server_port||"关")+" (连接:"+(st.tcp_server_peers||[]).length+") | UDP监听: "+(st.udp_server_port||"关")+"\n\n";var logs=(st.logs||[]).map(function(l){return "["+l.ts+"] "+l.dir+" "+l.peer+": "+l.text+(l.hex?("  [HEX: "+l.hex+"]"):"");});document.getElementById("tcpOut").textContent=head+logs.join("\n");}
+async function doDns(){document.getElementById("dnsOut").textContent="查询中...";var r=await fetch("/api/dns",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:document.getElementById("dnsName").value,qtype:document.getElementById("dnsType").value,resolver:document.getElementById("dnsSrv").value})});var d=await r.json();var rows=(d.records||[]).map(function(x){return x.type.padEnd(6)+" TTL="+String(x.ttl).padEnd(6)+" "+x.value;});document.getElementById("dnsOut").textContent=d.error?("错误: "+d.error):("服务器: "+d.resolver+" | 状态: "+d.rcode+" | 耗时: "+d.rtt_ms+"ms\n\n"+(rows.join("\n")||"无记录"));}
+async function doTrace(){document.getElementById("traceOut").textContent="路由追踪中...";var r=await fetch("/api/trace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target:document.getElementById("traceTarget").value})});var d=await r.json();if(!d.ok){document.getElementById("traceOut").textContent="错误: "+d.error;return;}var rows=(d.hops||[]).map(function(h){return String(h.hop).padStart(2)+"  "+h.ip.padEnd(16)+" "+(h.rtt_ms!=null?(h.rtt_ms+" ms"):"*");});document.getElementById("traceOut").textContent="目标: "+d.target+" ("+d.target_ip+") · 方式: "+d.method+"\n\n"+rows.join("\n");}
+fetch("/api/meta").then(function(r){return r.json();}).then(function(m){
+  var cf=document.getElementById("catFilter");
+  (m.categories||[]).forEach(function(c){var o=document.createElement("option");o.value=c;o.text=c;cf.add(o);});
+  document.getElementById("portPresets").innerHTML=(m.port_presets||[]).map(function(p){return "<button class='btn sec' onclick=\"document.getElementById('portSpec').value='"+p+"'\">"+p+"</button>";}).join("");
+  var ds=document.getElementById("dnsSrv");
+  (m.dns_resolvers||[]).forEach(function(pair){var o=document.createElement("option");o.value=pair[1];o.text=pair[1]?(pair[0]+" ("+pair[1]+")"):pair[0];ds.add(o);});
+});
+loadState();
+setInterval(function(){if(STATE.scan_running)loadState();},1500);
+</script>
+</body>
+</html>
