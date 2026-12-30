@@ -1,4 +1,4 @@
-"""Comprehensive tests for Z0_NetSword v0.2.0: Modbus TCP, Siemens S7, Serial PTY, Esc & UI nav."""
+"""Comprehensive tests for Z0_NSword v0.2.0: Modbus TCP, Siemens S7, Serial PTY, Esc & UI nav."""
 
 from __future__ import annotations
 
@@ -458,6 +458,7 @@ class TestV020(unittest.TestCase):
         self.assertIn("长按", ui.toast_msg)
 
         # Enter LAN -> Devices -> Detail -> Modbus -> Esc pops cleanly step-by-step
+        ui.handle_key("RIGHT")  # card #1 is the logo; LAN is card #2
         self.assertTrue(ui.handle_key("ENTER"))
         self.assertEqual(ui.current_screen(), "lan")
         ui.lan_view = 1

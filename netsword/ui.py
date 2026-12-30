@@ -1,4 +1,4 @@
-"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NetSword (网剑) v0.2.2."""
+"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NSword (网剑) v0.2.2."""
 
 from __future__ import annotations
 
@@ -133,6 +133,8 @@ class FontPack:
 def trunc(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int) -> str:
     if not text:
         return ""
+    from . import i18n
+    text = i18n.tr(str(text))
     if draw.textlength(text, font=font) <= max_w:
         return text
     ell = "…"
@@ -164,6 +166,32 @@ def pill(
     return w
 
 
+class _TDraw:
+    """ImageDraw proxy that translates Chinese UI text to English when lang == 'en'."""
+
+    def __init__(self, draw: Any) -> None:
+        self._d = draw
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._d, name)
+
+    @property
+    def _image(self):
+        return self._d._image
+
+    def text(self, xy, text, *args, **kwargs):
+        from . import i18n
+        return self._d.text(xy, i18n.tr(text), *args, **kwargs)
+
+    def textlength(self, text, *args, **kwargs):
+        from . import i18n
+        return self._d.textlength(i18n.tr(text), *args, **kwargs)
+
+    def multiline_text(self, xy, text, *args, **kwargs):
+        from . import i18n
+        return self._d.multiline_text(xy, i18n.tr(text), *args, **kwargs)
+
+
 class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
     def __init__(self, preview: bool = False, web_port: int = 8089) -> None:
         self.fonts = FontPack()
@@ -177,6 +205,12 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         self.nav_stack: list[str] = ["menu"]
         self.menu_cat_idx = 0
         self.menu_item_idx = 0
+        self.menu_deck_idx = 0  # 0 = animated logo card, 1..12 = tools
+
+        # UI language (persisted in state.json)
+        from . import i18n
+        self.lang = "en" if self.store.state.get("lang") == "en" else "zh"
+        i18n.set_lang(self.lang)
 
         # LAN Detective state (inner views: 0=概览, 1=设备, 2=记录)
         self.lan_view = 0
@@ -279,6 +313,8 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         self.web_srv.wifi = self.wifi
         self.web_srv.serial_mgr = self.serial_mgr
         self.web_srv.netcfg = self.nc_mgr
+        self.web_srv.lang_getter = lambda: self.lang
+        self.web_srv.lang_setter = lambda lang: self.set_language(lang, persist=True)
 
         if not preview:
             self.refresh_interfaces()
@@ -310,7 +346,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
     def pop_screen(self) -> bool:
         """Pop one step back. Returns True if popped, False if already on Main Menu."""
         if len(self.nav_stack) <= 1:
-            self.toast("长按 Esc 退出", 1.5)
+            self.toast("Hold Esc to exit" if getattr(self, "lang", "zh") == "en" else "长按 Esc 退出", 1.5)
             return False
         leaving = self.nav_stack.pop()
         if leaving == "modbus":
@@ -823,13 +859,18 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
-    def render(self, esc_progress: float = 0.0, deck_offset: float = 0.0) -> Image.Image:
+    def render(self, esc_progress: float = 0.0, deck_offset: float = 0.0,
+               phase: float | None = None) -> Image.Image:
         img = Image.new("RGB", (W, H), BG)
         draw = ImageDraw.Draw(img)
+        from . import i18n
+        i18n.set_lang(getattr(self, "lang", "zh"))
+        if self.lang == "en":
+            draw = _TDraw(draw)
         screen = self.current_screen()
 
         if screen == "menu":
-            self._draw_card_menu(draw, offset=deck_offset)
+            self._draw_card_menu(draw, offset=deck_offset, phase=phase)
         else:
             self._draw_feature_header(draw, screen)
             if screen == "lan":
@@ -1403,7 +1444,9 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             while True:
                 self._plc_tick()
                 fb.blit_pil(self.render(esc_progress=kb.esc_hold_progress()))
-                ev = kb.read_event(timeout=0.14, text_mode=self.edit_active)
+                logo_live = (self.current_screen() == "menu" and self._menu_index() == 0
+                             and not self.edit_active)
+                ev = kb.read_event(timeout=0.085 if logo_live else 0.14, text_mode=self.edit_active)
                 if ev is None:
                     continue
                 kind, val = ev
@@ -1439,20 +1482,23 @@ def render_previews(out_dir: str) -> None:
     ui.load_sample_data()
     ui.load_wifi_sample()
 
-    # 1. Main Menu (网络侦测)
+    # 1. Main Menu: Card #1 animated logo (ZH) + uniform CD rack
     ui.nav_stack = ["menu"]
-    ui.menu_cat_idx = 0
-    ui.menu_item_idx = 0
-    ui.render().save(out / "01_main_menu.png")
+    ui.set_language("zh", persist=False)
+    ui._set_menu_index(0)
+    ui.render(phase=0.22).save(out / "01_main_menu.png")
 
-    # 2. Main Menu (工业协议)
-    ui.menu_cat_idx = 3
-    ui.menu_item_idx = 0
+    # 1b. Main Menu: Card #1 logo in English
+    ui.set_language("en", persist=False)
+    ui.render(phase=0.22).save(out / "01b_main_menu_en.png")
+    ui.set_language("zh", persist=False)
+
+    # 2. Main Menu: Modbus TCP card (#12)
+    ui._set_menu_index(11)
     ui.render().save(out / "02_menu_industrial.png")
 
-    # Main Menu (网络配置)
-    ui.menu_cat_idx = 0
-    ui.menu_item_idx = 2
+    # 2b. Main Menu: Network Config card (#4)
+    ui._set_menu_index(3)
     ui.render().save(out / "02b_menu_netconfig.png")
 
     # 3. LAN Overview
@@ -1529,7 +1575,7 @@ def render_previews(out_dir: str) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Z0_NetSword (网剑) UI")
+    ap = argparse.ArgumentParser(description="Z0_NSword (网剑) UI")
     ap.add_argument("--preview-dir", default="", help="Render 320x170 preview PNGs to directory and exit")
     ap.add_argument("--web-port", type=int, default=int(os.environ.get("NETSWORD_WEB_PORT", "8089")))
     args = ap.parse_args()

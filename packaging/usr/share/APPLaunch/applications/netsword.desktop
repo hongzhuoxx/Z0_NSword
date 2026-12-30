@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Z0_NetSword 网剑
-Name[zh_CN]=网剑 Z0_NetSword
+Name=Z0_NSword 网剑
+Name[zh_CN]=网剑 Z0_NSword
 Comment=网剑 - 局域网设备识别与非root网络工具箱
 Exec=/usr/share/APPLaunch/bin/NetSword
 Terminal=false

@@ -4,7 +4,7 @@ set -e
 # NetworkManager authorises connection changes through polkit. On Cardputer Zero
 # the desktop user gets "auth" (interactive admin password) for these actions,
 # which a keyboard-only LCD app cannot answer. Allow members of the netdev or
-# sudo groups to change NetworkManager IPv4 settings from Z0_NetSword (网剑).
+# sudo groups to change NetworkManager IPv4 settings from Z0_NSword (网剑).
 # Only the four NetworkManager actions below are granted; nothing else.
 if [ "$1" = "configure" ]; then
     if [ -d /usr/share/polkit-1 ] || [ -d /etc/polkit-1 ]; then
@@ -12,7 +12,7 @@ if [ "$1" = "configure" ]; then
         cat > /etc/polkit-1/rules.d/49-netsword.rules <<'RULES'
 // Installed by the netsword package (removed by postrm).
 // Allows desktop users in the netdev or sudo group to configure IPv4
-// (address, netmask, gateway, DNS) through NetworkManager from Z0_NetSword.
+// (address, netmask, gateway, DNS) through NetworkManager from Z0_NSword.
 polkit.addRule(function(action, subject) {
     var allowed = [
         "org.freedesktop.NetworkManager.network-control",

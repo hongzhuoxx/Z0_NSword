@@ -122,7 +122,7 @@ def build(input_dir: Path | None, output: Path) -> None:
         if input_dir:
             raw = (input_dir / filename).read_bytes()
         else:
-            req = urllib.request.Request(url, headers={"User-Agent": "Z0_NetSword-OUI-builder"})
+            req = urllib.request.Request(url, headers={"User-Agent": "Z0_NSword-OUI-builder"})
             with urllib.request.urlopen(req, timeout=90) as resp:
                 raw = resp.read()
         table: dict[int, list[str]] = {}

@@ -1,4 +1,4 @@
-"""Ephemeral mobile-friendly Chinese Web UI for Z0_NetSword (runs only while app is open)."""
+"""Ephemeral mobile-friendly Chinese Web UI for Z0_NSword (runs only while app is open)."""
 
 from __future__ import annotations
 
@@ -28,10 +28,16 @@ from .tools import (
 
 
 def _load_html() -> bytes:
+    from .i18n import EXACT, PHRASES
     p = Path(__file__).resolve().parent / "web_index.html"
-    if p.exists():
-        return p.read_bytes()
-    return b"<h1>Z0_NetSword</h1>"
+    if not p.exists():
+        return b"<h1>Z0_NSword</h1>"
+    html = p.read_text(encoding="utf-8")
+    table = dict(PHRASES)
+    table.update({k: v for k, v in EXACT.items() if v})
+    blob = json.dumps(table, ensure_ascii=False).replace("</", "<\\/")
+    html = html.replace("/*__I18N__*/{}", blob)
+    return html.encode("utf-8")
 
 
 class EphemeralWebServer:
@@ -56,6 +62,19 @@ class EphemeralWebServer:
         self.wifi: Any = None
         self.serial_mgr: SerialManager | None = None
         self.netcfg: Any = None
+        self.lang_getter: Callable[[], str] | None = None
+        self.lang_setter: Callable[[str], str] | None = None
+
+    def get_lang(self) -> str:
+        try:
+            return "en" if self.lang_getter and self.lang_getter() == "en" else "zh"
+        except Exception:
+            return "zh"
+
+    def set_lang(self, lang: str) -> str:
+        if self.lang_setter:
+            return self.lang_setter(lang)
+        return "en" if lang == "en" else "zh"
 
     def start(self) -> bool:
         parent = self
@@ -98,6 +117,7 @@ class EphemeralWebServer:
                         "port_presets": list(PORT_PRESETS.keys()),
                         "dns_types": list(DNS_TYPES.keys()),
                         "dns_resolvers": DNS_RESOLVERS,
+                        "lang": parent.get_lang(),
                     })
                     return
                 if parsed.path == "/api/state":
@@ -152,6 +172,13 @@ class EphemeralWebServer:
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
                 body = self._read_json()
+                if parsed.path == "/api/lang":
+                    lang = str(body.get("lang", "")).lower()
+                    if lang not in ("zh", "en"):
+                        self._send_json({"ok": False, "error": "lang must be zh or en"}, status=400)
+                        return
+                    self._send_json({"ok": True, "lang": parent.set_lang(lang)})
+                    return
                 if parsed.path == "/api/wifi/scan":
                     if parent.wifi is None:
                         self._send_json({"ok": False}, status=404)

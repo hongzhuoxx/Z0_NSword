@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Z0_NetSword 网剑</title>
+<title>Z0_NSword 网剑</title>
 <style>
 :root{--bg:#0d111a;--card:#151c2c;--line:#26324d;--acc:#f97316;--red:#ef4444;--ok:#10b981;--txt:#f1f5f9;--mut:#94a3b8}
 *{box-sizing:border-box}
@@ -35,8 +35,8 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 </head>
 <body>
 <header>
-  <div><h1>Z0_NetSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <small>v0.2.2 · 临时网页端</small>
+  <div><h1>Z0_NSword 网剑</h1><small id="netMeta">加载中...</small></div>
+  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.3 · 临时网页端</small></div>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -716,6 +716,87 @@ async function ncDelPreset(i){
   var d=await ncPost("preset_delete",{name:x.name});
   if(d.presets){NC.presets=d.presets;renderNetcfg();}
 }
+</script>
+
+<script>
+(function(){
+var I18N = /*__I18N__*/{};
+var KEYS = Object.keys(I18N).sort(function(a,b){return b.length-a.length;});
+var LANG = "zh";
+var origText = new WeakMap();
+var origAttr = new WeakMap();
+var applying = false;
+function hasCjk(s){return /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/.test(s);}
+function tr(s){
+  if(LANG!=="en" || !s || !hasCjk(s)) return s;
+  var t=s.trim();
+  if(Object.prototype.hasOwnProperty.call(I18N,t)) return s.replace(t, I18N[t]);
+  var out=s;
+  for(var i=0;i<KEYS.length;i++){ if(out.indexOf(KEYS[i])>=0) out=out.split(KEYS[i]).join(I18N[KEYS[i]]); }
+  out=out.replace(/(\d)\s*[台个条]/g,"$1");
+  return out;
+}
+function walk(root){
+  var w=document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  var n;
+  while((n=w.nextNode())){
+    var p=n.parentNode; if(!p) continue;
+    var tag=p.nodeName;
+    if(tag==="SCRIPT"||tag==="STYLE") continue;
+    if(!origText.has(n)) origText.set(n, n.nodeValue);
+    var o=origText.get(n);
+    var v=(LANG==="en")?tr(o):o;
+    if(n.nodeValue!==v) n.nodeValue=v;
+  }
+  var els=root.querySelectorAll ? root.querySelectorAll("[placeholder],[title]") : [];
+  for(var i=0;i<els.length;i++){
+    var e=els[i];
+    var m=origAttr.get(e);
+    if(!m){ m={}; origAttr.set(e,m); }
+    ["placeholder","title"].forEach(function(a){
+      if(!e.hasAttribute(a)) return;
+      if(!(a in m)) m[a]=e.getAttribute(a);
+      var v=(LANG==="en")?tr(m[a]):m[a];
+      if(e.getAttribute(a)!==v) e.setAttribute(a,v);
+    });
+  }
+}
+function updateBtn(){
+  var b=document.getElementById("langBtn");
+  if(b) b.textContent = LANG==="en" ? "中文" : "EN";
+  document.documentElement.lang = LANG==="en" ? "en" : "zh-CN";
+  document.title = LANG==="en" ? "Z0_NSword" : "Z0_NSword 网剑";
+}
+function apply(){
+  applying=true;
+  try{ walk(document.body); updateBtn(); } finally { applying=false; }
+}
+window.__nsSetLang=function(l, push){
+  l = l==="en" ? "en" : "zh";
+  if(l!==LANG){ LANG=l; apply(); }
+  if(push){ fetch("/api/lang",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lang:LANG})}).catch(function(){}); }
+};
+window.__nsTr=tr;
+async function syncLang(){
+  try{
+    var r=await fetch("/api/meta"); var m=await r.json();
+    if(m.lang && m.lang!==LANG){ LANG = m.lang==="en"?"en":"zh"; apply(); }
+    else if(LANG==="en"){ apply(); }
+  }catch(e){}
+}
+var _prompt=window.prompt, _confirm=window.confirm, _alert=window.alert;
+window.prompt=function(msg,def){ return _prompt.call(window, tr(String(msg||"")), def); };
+window.confirm=function(msg){ return _confirm.call(window, tr(String(msg||""))); };
+window.alert=function(msg){ return _alert.call(window, tr(String(msg||""))); };
+document.addEventListener("DOMContentLoaded", function(){
+  var b=document.getElementById("langBtn");
+  if(b) b.onclick=function(){ window.__nsSetLang(LANG==="en"?"zh":"en", true); };
+  var mo=new MutationObserver(function(){ if(!applying && LANG==="en") apply(); });
+  mo.observe(document.body,{childList:true,subtree:true,characterData:true});
+  syncLang();
+  setInterval(syncLang, 2000);
+});
+})();
 </script>
 </body>
 </html>

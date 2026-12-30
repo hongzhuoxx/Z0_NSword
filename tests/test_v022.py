@@ -18,21 +18,22 @@ class CardMenuTests(unittest.TestCase):
         self.ui = NetSwordUI(preview=True)
         self.ui.load_sample_data()
         self.ui.load_wifi_sample()
+        self.ui.set_language("zh", persist=False)
         self.expected = [
-            "lan", "wifi", "netconfig",
+            "home_logo", "lan", "wifi", "netconfig",
             "ping", "port", "trace", "dns",
             "tcp", "http", "serial",
             "modbus", "s7",
         ]
 
     def selected(self):
-        return MENU_CATEGORIES[self.ui.menu_cat_idx][1][self.ui.menu_item_idx][0]
+        return self.ui._menu_sid()
 
     def test_horizontal_navigation_wraps_across_all_cards(self):
         for forward, backward in (("RIGHT", "LEFT"), ("C", "Z")):
             self.ui._set_menu_index(0)
             seen = [self.selected()]
-            for _ in range(12):
+            for _ in range(13):
                 self.assertTrue(self.ui.handle_key(forward))
                 seen.append(self.selected())
             self.assertEqual(seen, self.expected + [self.expected[0]])
@@ -44,26 +45,37 @@ class CardMenuTests(unittest.TestCase):
                 self.assertEqual(self.selected(), expected)
 
     def test_number_keys_jump_to_first_card_of_category(self):
-        for key, expected in (("4", "modbus"), ("2", "ping"), ("3", "tcp"), ("1", "lan")):
+        for key, expected in (("4", "modbus"), ("2", "ping"), ("3", "tcp"), ("1", "lan"), ("0", "home_logo")):
             self.ui.handle_key("RIGHT")
             self.ui.handle_key(key)
             self.assertEqual(self.selected(), expected)
-            self.assertEqual(self.ui.menu_item_idx, 0)
+            if expected != "home_logo":
+                self.assertEqual(self.ui.menu_item_idx, 0)
 
     def test_vertical_navigation_jumps_between_categories_and_wraps(self):
         for forward, backward in (("DOWN", "UP"), ("X", "F")):
-            self.ui.handle_key("1")
-            for expected in ("ping", "tcp", "modbus", "lan"):
-                self.ui.handle_key("RIGHT")
+            self.ui.handle_key("0")
+            for expected in ("lan", "ping", "tcp", "modbus", "home_logo"):
                 self.ui.handle_key(forward)
                 self.assertEqual(self.selected(), expected)
-            for expected in ("modbus", "tcp", "ping", "lan"):
-                self.ui.handle_key("RIGHT")
+            for expected in ("modbus", "tcp", "ping", "lan", "home_logo"):
                 self.ui.handle_key(backward)
                 self.assertEqual(self.selected(), expected)
+            # From a later card inside a category, jump goes to category starts.
+            self.ui._set_menu_index(3)  # netconfig
+            self.ui.handle_key(forward)
+            self.assertEqual(self.selected(), "ping")
+            self.ui._set_menu_index(3)
+            self.ui.handle_key(backward)
+            self.assertEqual(self.selected(), "home_logo")
+            self.ui._set_menu_index(2)
+            self.ui.handle_key(backward)
+            self.assertEqual(self.selected(), "home_logo")
 
     def test_every_card_opens_and_escape_returns_to_same_card(self):
         for i, screen in enumerate(self.expected):
+            if screen == "home_logo":
+                continue
             with self.subTest(screen=screen):
                 self.ui._set_menu_index(i)
                 before = self.ui.render().tobytes()
@@ -79,6 +91,7 @@ class CardMenuTests(unittest.TestCase):
                 self.assertEqual(self.ui.render().tobytes(), before)
 
     def test_cross_tool_navigation_preserves_origin_card(self):
+        self.ui.handle_key("RIGHT")
         self.ui.handle_key("ENTER")
         self.ui.push_screen("lan_detail")
         with patch("netsword.ui.PingSession") as ping:
@@ -99,7 +112,7 @@ class CardMenuTests(unittest.TestCase):
         before = self.ui.render()
         self.assertTrue(self.ui.handle_key("ESC_SHORT"))
         self.assertEqual(self.ui.current_screen(), "menu")
-        self.assertEqual(self.ui.toast_msg, "长按 Esc 退出")
+        self.assertIn(self.ui.toast_msg, ("长按 Esc 退出", "Hold Esc to exit"))
         self.assertEqual(self.selected(), "s7")
         after = self.ui.render()
         # The toast uses the footer and leaves all cards visible.
@@ -118,19 +131,19 @@ class CardMenuTests(unittest.TestCase):
 
     def test_render_all_cards_is_deterministic_and_offline_is_supported(self):
         images = set()
-        for i in range(12):
+        for i in range(13):
             self.ui._set_menu_index(i)
             im = self.ui.render()
             self.assertEqual(im.size, (320, 170))
             self.assertEqual(im.tobytes(), self.ui.render().tobytes())
             images.add(im.tobytes())
-        self.assertEqual(len(images), 12)
+        self.assertEqual(len(images), 13)
         self.ui.ifaces = []
         self.assertEqual(self.ui._deck_iface(), {})
         self.ui.handle_key("1")
         self.ui.handle_key("RIGHT")
         self.ui.handle_key("RIGHT")
-        self.assertEqual(self.ui._deck_context("netconfig"), "未联网 · 可设置静态 IP")
+        self.assertIn(("未联网 · 可设静态 IP", (245, 190, 90)), self.ui._tool_lines("netconfig"))
         self.assertEqual(self.ui.render().size, (320, 170))
 
     def test_animation_skips_and_interrupts_for_queued_input(self):
@@ -191,7 +204,7 @@ class CardMenuTests(unittest.TestCase):
              patch.object(ui.web_srv, "stop"), \
              patch("netsword.card_menu.time.sleep"):
             ui.run()
-        self.assertEqual(ui.current_screen(), "wifi")
+        self.assertEqual(ui.current_screen(), "lan")
         ui.nav_stack = ["menu"]
         self.assertIn(ui.render().tobytes(), frames[1:])
 

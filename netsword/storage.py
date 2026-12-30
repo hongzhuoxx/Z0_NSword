@@ -1,4 +1,4 @@
-"""XDG-compliant local persistence for Z0_NetSword (~/.local/share/netsword)."""
+"""XDG-compliant local persistence for Z0_NSword (~/.local/share/netsword)."""
 
 from __future__ import annotations
 

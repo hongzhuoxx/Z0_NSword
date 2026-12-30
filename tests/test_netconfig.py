@@ -1,4 +1,4 @@
-"""Tests for Z0_NetSword v0.2.1 网络配置 (nmcli is always mocked; never touches the real network)."""
+"""Tests for Z0_NSword v0.2.1 网络配置 (nmcli is always mocked; never touches the real network)."""
 
 from __future__ import annotations
 
@@ -253,8 +253,7 @@ class TestUIAndWeb(unittest.TestCase):
         self.assertIn("netconfig", cats["网络侦测"])
         ui = NetSwordUI(preview=True)
         ui.load_sample_data()
-        ui.menu_cat_idx = 0
-        ui.menu_item_idx = 2
+        ui._set_menu_index(3)
         ui.handle_key("ENTER")
         self.assertEqual(ui.current_screen(), "netconfig")
         self.assertEqual(ui.nc_view, 0)
@@ -323,7 +322,7 @@ class TestUIAndWeb(unittest.TestCase):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
                     html = r.read().decode("utf-8")
                 self.assertIn("网络配置", html)
-                self.assertIn("v0.2.2", html)
+                self.assertIn("v0.2.3", html)
 
                 def post(path: str, body: dict) -> dict:
                     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),

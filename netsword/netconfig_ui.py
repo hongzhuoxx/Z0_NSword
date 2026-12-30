@@ -1,4 +1,4 @@
-"""On-device 320x170 UI for 网络配置 (Network Configuration) in Z0_NetSword v0.2.1."""
+"""On-device 320x170 UI for 网络配置 (Network Configuration) in Z0_NSword v0.2.1."""
 
 from __future__ import annotations
 

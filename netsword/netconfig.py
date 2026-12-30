@@ -1,4 +1,4 @@
-"""Network configuration backend for Z0_NetSword (网剑): nmcli wrapper, validation, IP presets.
+"""Network configuration backend for Z0_NSword (网剑): nmcli wrapper, validation, IP presets.
 
 Pure Python, no root: NetworkManager authorises changes through polkit. The
 package installs a scoped polkit rule (via DEBIAN/postinst) so members of the

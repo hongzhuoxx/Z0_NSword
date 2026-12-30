@@ -1,4 +1,4 @@
-"""Unit & localhost integration tests for Z0_NetSword."""
+"""Unit & localhost integration tests for Z0_NSword."""
 
 from __future__ import annotations
 

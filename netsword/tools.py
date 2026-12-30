@@ -694,7 +694,7 @@ def run_http_request(
         timings["tls_ms"] = round((time.monotonic() - t2) * 1000.0, 1)
 
     # 4. Send HTTP request & read response
-    req_headers = {"User-Agent": "Z0_NetSword/0.1.4", "Accept": "*/*", "Connection": "close"}
+    req_headers = {"User-Agent": "Z0_NSword/0.1.4", "Accept": "*/*", "Connection": "close"}
     req_headers.update(_parse_headers_text(headers_text))
     payload = body.encode("utf-8") if (body and method == "POST") else b""
     if payload and "Content-Length" not in req_headers:
@@ -912,7 +912,7 @@ def _traceroute_ip_recverr(target_ip: str, max_hops: int = 20, timeout_s: float 
             s.setsockopt(socket.IPPROTO_IP, IP_RECVERR, 1)
             s.settimeout(timeout_s)
             t0 = time.monotonic()
-            s.sendto(b"Z0_NetSword", (target_ip, base_port + ttl))
+            s.sendto(b"Z0_NSword", (target_ip, base_port + ttl))
             r, _, _ = select.select([s], [], [], timeout_s)
             rtt = round((time.monotonic() - t0) * 1000.0, 1)
             hop_ip = "*"
