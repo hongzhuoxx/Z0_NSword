@@ -1,4 +1,10 @@
-"""Linux evdev keyboard reader for Cardputer Zero 46-key keyboard + USB keyboards."""
+"""Linux evdev keyboard reader for Cardputer Zero 46-key keyboard + USB keyboards.
+
+Supports short-press vs long-press Esc:
+- Short-press Esc (release before long_press_s): emits ("KEY", "ESC_SHORT")
+- Long-press Esc (held >= long_press_s): emits ("KEY", "ESC_LONG") immediately while held
+- Ctrl+Q: emits ("KEY", "QUIT")
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,8 @@ import glob
 import os
 import select
 import struct
+import time
+from typing import Callable
 
 EVENT_FMT = "<qqHHi"
 EVENT_SIZE = struct.calcsize(EVENT_FMT)
@@ -29,11 +37,14 @@ NAV_MAP = {
     KEY_LEFT: "LEFT", KEY_Z: "LEFT",
     KEY_RIGHT: "RIGHT", KEY_C: "RIGHT",
     KEY_ENTER: "ENTER", KEY_KPENTER: "ENTER",
-    KEY_ESC: "ESC", KEY_BACKSPACE: "BACK",
+    KEY_BACKSPACE: "BACK",
     KEY_SPACE: "SPACE", KEY_TAB: "TAB",
-    KEY_1: "1", KEY_2: "2", KEY_3: "3", KEY_4: "4", KEY_5: "5", KEY_6: "6", KEY_7: "7",
-    KEY_R: "R", KEY_P: "P", KEY_O: "O", KEY_H: "H", KEY_I: "I",
-    KEY_S: "S", KEY_T: "T", KEY_E: "E", KEY_M: "M", KEY_D: "D", KEY_A: "A",
+    KEY_1: "1", KEY_2: "2", KEY_3: "3", KEY_4: "4", KEY_5: "5",
+    KEY_6: "6", KEY_7: "7", KEY_8: "8", KEY_9: "9", KEY_0: "0",
+    KEY_A: "A", KEY_B: "B", KEY_D: "D", KEY_E: "E", KEY_G: "G",
+    KEY_H: "H", KEY_I: "I", KEY_K: "K", KEY_L: "L", KEY_M: "M",
+    KEY_N: "N", KEY_O: "O", KEY_P: "P", KEY_R: "R", KEY_S: "S",
+    KEY_T: "T", KEY_U: "U", KEY_V: "V", KEY_W: "W",
 }
 
 CHAR_MAP: dict[int, tuple[str, str]] = {
@@ -45,7 +56,7 @@ CHAR_MAP: dict[int, tuple[str, str]] = {
     KEY_O: ("o", "O"), KEY_P: ("p", "P"), KEY_LEFTBRACE: ("[", "{"), KEY_RIGHTBRACE: ("]", "}"),
     KEY_A: ("a", "A"), KEY_S: ("s", "S"), KEY_D: ("d", "D"), KEY_F: ("f", "F"),
     KEY_G: ("g", "G"), KEY_H: ("h", "H"), KEY_J: ("j", "J"), KEY_K: ("k", "K"),
-    KEY_L: ("l", "L"), KEY_SEMICOLON: (";", ":"), KEY_APOSTROPHE: ("'" , '"'),
+    KEY_L: ("l", "L"), KEY_SEMICOLON: (";", ":"), KEY_APOSTROPHE: ("'", '"'),
     KEY_GRAVE: ("`", "~"), KEY_BACKSLASH: ("\\", "|"),
     KEY_Z: ("z", "Z"), KEY_X: ("x", "X"), KEY_C: ("c", "C"), KEY_V: ("v", "V"),
     KEY_B: ("b", "B"), KEY_N: ("n", "N"), KEY_M: ("m", "M"),
@@ -53,11 +64,74 @@ CHAR_MAP: dict[int, tuple[str, str]] = {
     KEY_SPACE: (" ", " "),
 }
 
+
+class EscHoldTracker:
+    """Deterministic state machine for short-press vs long-press Esc."""
+
+    def __init__(self, long_press_s: float = 0.75, now_fn: Callable[[], float] | None = None) -> None:
+        self.long_press_s = max(0.2, float(long_press_s))
+        self._now = now_fn or time.monotonic
+        self._down_at: float | None = None
+        self._long_fired = False
+
+    @property
+    def is_holding(self) -> bool:
+        return self._down_at is not None and not self._long_fired
+
+    def progress(self) -> float:
+        if self._down_at is None or self._long_fired:
+            return 0.0
+        elapsed = max(0.0, self._now() - self._down_at)
+        return min(1.0, elapsed / self.long_press_s)
+
+    def on_key(self, value: int) -> str | None:
+        """Feed evdev KEY_ESC value: 1=press, 2=repeat, 0=release."""
+        now = self._now()
+        if value == 1:
+            if self._down_at is None:
+                self._down_at = now
+                self._long_fired = False
+            return None
+        if value == 2:
+            if self._down_at is not None and not self._long_fired:
+                if (now - self._down_at) >= self.long_press_s:
+                    self._long_fired = True
+                    return "ESC_LONG"
+            return None
+        if value == 0:
+            if self._down_at is None:
+                return None
+            was_long = self._long_fired
+            elapsed = now - self._down_at
+            self._down_at = None
+            self._long_fired = False
+            if was_long:
+                return None
+            if elapsed >= self.long_press_s:
+                return "ESC_LONG"
+            return "ESC_SHORT"
+        return None
+
+    def tick(self) -> str | None:
+        """Check whether an ongoing hold has reached the long-press threshold."""
+        if self._down_at is not None and not self._long_fired:
+            if (self._now() - self._down_at) >= self.long_press_s:
+                self._long_fired = True
+                return "ESC_LONG"
+        return None
+
+    def reset(self) -> None:
+        self._down_at = None
+        self._long_fired = False
+
+
 class KeyboardInput:
-    def __init__(self) -> None:
+    def __init__(self, long_press_s: float = 0.75) -> None:
         self.fds: list[int] = []
         self._ctrl_down = False
         self._shift_down = False
+        self.esc_tracker = EscHoldTracker(long_press_s=long_press_s)
+        self._pending: list[tuple[str, str]] = []
         self._open_devices()
 
     def _open_devices(self) -> None:
@@ -68,10 +142,19 @@ class KeyboardInput:
             except OSError:
                 continue
 
-    def read_event(self, timeout: float = 0.2, text_mode: bool = False) -> tuple[str, str] | None:
+    def esc_hold_progress(self) -> float:
+        return self.esc_tracker.progress()
+
+    def read_event(self, timeout: float = 0.16, text_mode: bool = False) -> tuple[str, str] | None:
+        if self._pending:
+            return self._pending.pop(0)
+        fired = self.esc_tracker.tick()
+        if fired:
+            return ("KEY", fired)
         if not self.fds:
             return None
-        rlist, _, _ = select.select(self.fds, [], [], timeout)
+        wait = min(timeout, 0.04) if self.esc_tracker.is_holding else timeout
+        rlist, _, _ = select.select(self.fds, [], [], wait)
         for fd in rlist:
             try:
                 data = os.read(fd, EVENT_SIZE * 16)
@@ -87,34 +170,43 @@ class KeyboardInput:
                 if code in (KEY_LEFTSHIFT, KEY_RIGHTSHIFT):
                     self._shift_down = value != 0
                     continue
+                if code == KEY_ESC:
+                    ev = self.esc_tracker.on_key(value)
+                    if ev:
+                        self._pending.append(("KEY", ev))
+                    continue
                 if value not in (1, 2):
                     continue
                 if self._ctrl_down and code == KEY_Q:
-                    return ("KEY", "QUIT")
+                    self._pending.append(("KEY", "QUIT"))
+                    continue
                 if text_mode:
                     if code in (KEY_ENTER, KEY_KPENTER):
-                        return ("KEY", "ENTER")
-                    if code == KEY_ESC:
-                        return ("KEY", "ESC")
-                    if code in (KEY_BACKSPACE, KEY_DELETE):
-                        return ("KEY", "BACKSPACE")
-                    if code == KEY_UP:
-                        return ("KEY", "UP")
-                    if code == KEY_DOWN:
-                        return ("KEY", "DOWN")
-                    if code == KEY_LEFT:
-                        return ("KEY", "LEFT")
-                    if code == KEY_RIGHT:
-                        return ("KEY", "RIGHT")
-                    if code == KEY_TAB:
-                        return ("KEY", "TAB")
-                    if code in CHAR_MAP:
+                        self._pending.append(("KEY", "ENTER"))
+                    elif code in (KEY_BACKSPACE, KEY_DELETE):
+                        self._pending.append(("KEY", "BACKSPACE"))
+                    elif code == KEY_UP:
+                        self._pending.append(("KEY", "UP"))
+                    elif code == KEY_DOWN:
+                        self._pending.append(("KEY", "DOWN"))
+                    elif code == KEY_LEFT:
+                        self._pending.append(("KEY", "LEFT"))
+                    elif code == KEY_RIGHT:
+                        self._pending.append(("KEY", "RIGHT"))
+                    elif code == KEY_TAB:
+                        self._pending.append(("KEY", "TAB"))
+                    elif code in CHAR_MAP:
                         ch = CHAR_MAP[code][1 if self._shift_down else 0]
-                        return ("CHAR", ch)
+                        self._pending.append(("CHAR", ch))
                     continue
                 mapped = NAV_MAP.get(code)
                 if mapped:
-                    return ("KEY", mapped)
+                    self._pending.append(("KEY", mapped))
+        if self._pending:
+            return self._pending.pop(0)
+        fired = self.esc_tracker.tick()
+        if fired:
+            return ("KEY", fired)
         return None
 
     def close(self) -> None:

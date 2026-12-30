@@ -41,11 +41,55 @@ class Store:
                 "http_url": ["https://httpbin.org/get", "http://192.168.1.1/"],
                 "dns": ["example.com", "github.com", "baidu.com"],
                 "trace": ["223.5.5.5", "1.1.1.1"],
+                "modbus_host": ["192.168.1.10", "127.0.0.1"],
+                "s7_host": ["192.168.0.1", "127.0.0.1"],
+                "serial_tx": ["AT", "AT+GMR", "hello"],
             },
             "http_favorites": [
                 {"name": "网关首页", "method": "GET", "url": "http://192.168.1.1/", "headers": "", "body": ""},
                 {"name": "HTTPBin测试", "method": "GET", "url": "https://httpbin.org/get", "headers": "", "body": ""},
             ],
+            "modbus": {
+                "host": "192.168.1.10",
+                "port": 502,
+                "unit_id": 1,
+                "byte_order": "ABCD",
+                "readonly_lock": True,
+                "points": [
+                    {"name": "运行状态", "fc": 1, "address": 0, "dtype": "BOOL", "count": 1, "byte_order": "ABCD"},
+                    {"name": "电机转速", "fc": 3, "address": 0, "dtype": "UINT16", "count": 1, "byte_order": "ABCD"},
+                    {"name": "温度值", "fc": 3, "address": 2, "dtype": "FLOAT32", "count": 2, "byte_order": "ABCD"},
+                ],
+            },
+            "s7": {
+                "host": "192.168.0.1",
+                "port": 102,
+                "model": "S7-1200/1500",
+                "rack": 0,
+                "slot": 1,
+                "readonly_lock": True,
+                "points": [
+                    {"name": "启动位", "address": "DB1.DBX0.0", "dtype": "BOOL", "length": 1},
+                    {"name": "设定值", "address": "DB1.DBW2", "dtype": "INT", "length": 2},
+                    {"name": "实时温度", "address": "DB1.DBD4", "dtype": "REAL", "length": 4},
+                    {"name": "标志字", "address": "MW10", "dtype": "INT", "length": 2},
+                ],
+            },
+            "serial": {
+                "port": "",
+                "baudrate": 115200,
+                "databits": 8,
+                "parity": "N",
+                "stopbits": 1,
+                "hex_mode": False,
+                "line_ending": "crlf",
+                "show_ts": True,
+                "quick_cmds": [
+                    {"name": "AT测试", "data": "AT", "is_hex": False, "line_ending": "crlf"},
+                    {"name": "固件版本", "data": "AT+GMR", "is_hex": False, "line_ending": "crlf"},
+                    {"name": "ModbusRTU读", "data": "01 03 00 00 00 02 C4 0B", "is_hex": True, "line_ending": "none"},
+                ],
+            },
         })
         self.scans: list[dict[str, Any]] = self._load_json(self.scans_path, [])
         self._refresh_saved_identification()
@@ -290,3 +334,64 @@ class Store:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(target, f, ensure_ascii=False, indent=2)
             return path
+
+    # ------------------------------------------------------------------
+    # Modbus TCP / Siemens S7 / Serial persistence
+    # ------------------------------------------------------------------
+    def get_modbus(self) -> dict[str, Any]:
+        mb = self.state.setdefault("modbus", {})
+        mb.setdefault("host", "192.168.1.10")
+        mb.setdefault("port", 502)
+        mb.setdefault("unit_id", 1)
+        mb.setdefault("byte_order", "ABCD")
+        mb.setdefault("readonly_lock", True)
+        mb.setdefault("points", [])
+        return mb
+
+    def save_modbus(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        mb = self.get_modbus()
+        for k in ("host", "port", "unit_id", "byte_order", "readonly_lock", "points"):
+            if k in cfg:
+                mb[k] = cfg[k]
+        self.save()
+        return mb
+
+    def get_s7(self) -> dict[str, Any]:
+        s7 = self.state.setdefault("s7", {})
+        s7.setdefault("host", "192.168.0.1")
+        s7.setdefault("port", 102)
+        s7.setdefault("model", "S7-1200/1500")
+        s7.setdefault("rack", 0)
+        s7.setdefault("slot", 1)
+        s7.setdefault("readonly_lock", True)
+        s7.setdefault("points", [])
+        return s7
+
+    def save_s7(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        s7 = self.get_s7()
+        for k in ("host", "port", "model", "rack", "slot", "readonly_lock", "points"):
+            if k in cfg:
+                s7[k] = cfg[k]
+        self.save()
+        return s7
+
+    def get_serial(self) -> dict[str, Any]:
+        sr = self.state.setdefault("serial", {})
+        sr.setdefault("port", "")
+        sr.setdefault("baudrate", 115200)
+        sr.setdefault("databits", 8)
+        sr.setdefault("parity", "N")
+        sr.setdefault("stopbits", 1)
+        sr.setdefault("hex_mode", False)
+        sr.setdefault("line_ending", "crlf")
+        sr.setdefault("show_ts", True)
+        sr.setdefault("quick_cmds", [])
+        return sr
+
+    def save_serial(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        sr = self.get_serial()
+        for k in ("port", "baudrate", "databits", "parity", "stopbits", "hex_mode", "line_ending", "show_ts", "quick_cmds"):
+            if k in cfg:
+                sr[k] = cfg[k]
+        self.save()
+        return sr

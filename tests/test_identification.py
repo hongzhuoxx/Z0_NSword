@@ -189,8 +189,7 @@ class TestClassification(unittest.TestCase):
     def test_device_detail_displays_reasoning(self) -> None:
         ui = NetSwordUI(preview=True)
         ui.load_sample_data()
-        ui.tab = 1
-        ui.detail_open = True
+        ui.nav_stack = ["menu", "lan", "lan_detail"]
         ui.dev_idx = 0
         from PIL import ImageDraw
 

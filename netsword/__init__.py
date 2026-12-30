@@ -1,5 +1,5 @@
-"""Z0_NetSword (网剑) - LAN Detective & Network Toolbox for Cardputer Zero."""
+"""Z0_NetSword (网剑) - LAN Detective, Network & Industrial Toolbox for Cardputer Zero."""
 
-__version__ = "0.1.4"
+__version__ = "0.2.0"
 APP_NAME = "Z0_NetSword"
 APP_DISPLAY_ZH = "网剑"

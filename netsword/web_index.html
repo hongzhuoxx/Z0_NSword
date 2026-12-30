@@ -36,7 +36,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <body>
 <header>
   <div><h1>Z0_NetSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <small>v0.1.4 · 临时网页端</small>
+  <small>v0.2.0 · 临时网页端</small>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -46,6 +46,9 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
   <button onclick="showTab('tcp',this)">TCP/UDP</button>
   <button onclick="showTab('dns',this)">DNS/路由</button>
   <button onclick="showTab('wifi',this);loadWifi()">Wi-Fi 分析仪</button>
+  <button onclick="showTab('serial',this);loadSerial()">串口通讯</button>
+  <button onclick="showTab('modbus',this);loadModbus()">Modbus TCP</button>
+  <button onclick="showTab('s7',this);loadS7()">西门子 S7</button>
 </nav>
 <main>
 <section id="tab-devices">
@@ -188,6 +191,107 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 .wifi-bars i.off{background:var(--line)}
 tr.wifi-connected{background:#064e3b}
 </style>
+
+<section id="tab-serial" class="hidden">
+  <div class="card">
+    <h3 style="margin:0 0 8px">串口通讯 (UART)</h3>
+    <div class="row">
+      <select id="serPort" style="min-width:160px"></select>
+      <button class="btn sec" onclick="loadSerial()">刷新端口</button>
+      <select id="serBaud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option selected>115200</option><option>230400</option><option>460800</option><option>921600</option></select>
+      <select id="serData"><option value="8" selected>8位</option><option value="7">7位</option></select>
+      <select id="serPar"><option value="N" selected>N无校验</option><option value="E">E偶校验</option><option value="O">O奇校验</option></select>
+      <select id="serStop"><option value="1" selected>1停止位</option><option value="2">2停止位</option></select>
+      <button class="btn" onclick="openSerial()">打开串口</button>
+      <button class="btn sec" onclick="closeSerial()">关闭</button>
+    </div>
+    <div id="serStatus" style="color:var(--mut);font-size:12px;margin-bottom:8px"></div>
+    <div class="row">
+      <input id="serTx" placeholder="发送内容 (ASCII 或 HEX 如 01 03 00 00)" style="flex:1;min-width:180px">
+      <label><input type="checkbox" id="serHex"> HEX</label>
+      <select id="serEnd"><option value="crlf">\r\n</option><option value="lf">\n</option><option value="none">无结尾</option></select>
+      <button class="btn" onclick="sendSerial()">发送</button>
+      <button class="btn sec" onclick="clearSerial()">清空</button>
+    </div>
+    <div class="row" id="serQuick"></div>
+    <pre id="serLogs">等待串口数据...</pre>
+  </div>
+</section>
+
+<section id="tab-modbus" class="hidden">
+  <div class="card">
+    <h3 style="margin:0 0 8px">Modbus TCP 点位读写</h3>
+    <div class="row">
+      <input id="mbHost" placeholder="PLC IP" style="width:140px">
+      <input id="mbPort" type="number" value="502" style="width:76px">
+      <input id="mbUid" type="number" value="1" placeholder="UnitID" style="width:70px">
+      <select id="mbOrder"><option>ABCD</option><option>CDAB</option><option>BADC</option><option>DCBA</option></select>
+      <label><input type="checkbox" id="mbLock" checked onchange="saveModbusCfg()"> 只读锁</label>
+      <button class="btn sec" onclick="saveModbusCfg()">保存配置</button>
+      <button class="btn" onclick="pollModbus()">全部读取</button>
+      <button class="btn sec" id="mbPollBtn" onclick="toggleMbPoll()">开启轮询(1s)</button>
+    </div>
+    <div class="row">
+      <select id="mbFc"><option value="3">FC03 保持寄存器</option><option value="4">FC04 输入寄存器</option><option value="1">FC01 线圈</option><option value="2">FC02 离散输入</option></select>
+      <input id="mbAddr" placeholder="地址(如 0 或 40001)" value="0" style="width:130px">
+      <select id="mbType"><option>UINT16</option><option>INT16</option><option>UINT32</option><option>INT32</option><option>FLOAT32</option><option>BOOL</option><option>HEX</option><option>STRING</option></select>
+      <input id="mbName" placeholder="点位名" style="width:110px">
+      <button class="btn sec" onclick="readMbSingle()">单点读</button>
+      <button class="btn sec" onclick="addMbPoint()">加入点位表</button>
+    </div>
+    <div class="row">
+      <input id="mbWriteVal" placeholder="写入值 (如 100 或 ON)" style="width:170px">
+      <button class="btn" style="background:var(--red);color:#fff" onclick="writeMbSingle()">单点写入(需确认)</button>
+      <span id="mbSingleOut" style="font-size:12px;color:var(--ok)"></span>
+    </div>
+    <table style="margin-top:8px">
+      <thead><tr><th>名称</th><th>FC</th><th>地址</th><th>类型</th><th>字节序</th><th>实时值</th><th>原始HEX</th><th>操作</th></tr></thead>
+      <tbody id="mbBody"></tbody>
+    </table>
+    <div class="row" style="margin-top:8px">
+      <button class="btn sec" onclick="importMbJson()">导入JSON点位表</button>
+      <button class="btn sec" onclick="exportMbJson()">导出JSON</button>
+    </div>
+  </div>
+</section>
+
+<section id="tab-s7" class="hidden">
+  <div class="card">
+    <h3 style="margin:0 0 8px">西门子 S7 点位读写 (ISO-on-TCP :102)</h3>
+    <div style="font-size:12px;color:var(--mut);margin-bottom:8px">提示：S7-1200/1500 需在博途开启「允许 PUT/GET 通信」并关闭 DB 块的「优化的块访问」。</div>
+    <div class="row">
+      <input id="s7Host" placeholder="PLC IP" style="width:140px">
+      <input id="s7Port" type="number" value="102" style="width:74px">
+      <select id="s7Model" onchange="onS7Model()"><option>S7-1200/1500</option><option>S7-300</option><option>S7-400</option><option>S7-200 SMART</option><option>自定义</option></select>
+      <input id="s7Rack" type="number" value="0" style="width:58px" title="Rack">
+      <input id="s7Slot" type="number" value="1" style="width:58px" title="Slot">
+      <label><input type="checkbox" id="s7Lock" checked onchange="saveS7Cfg()"> 只读锁</label>
+      <button class="btn sec" onclick="saveS7Cfg()">保存配置</button>
+      <button class="btn" onclick="pollS7()">全部读取</button>
+      <button class="btn sec" id="s7PollBtn" onclick="toggleS7Poll()">开启轮询(1s)</button>
+    </div>
+    <div class="row">
+      <input id="s7Addr" placeholder="地址 如 DB1.DBX0.0 / DB1.DBD4 / MW10" value="DB1.DBW0" style="width:210px">
+      <select id="s7Type"><option>INT</option><option>BOOL</option><option>BYTE</option><option>WORD</option><option>DINT</option><option>DWORD</option><option>REAL</option><option>STRING</option><option>ASCII</option></select>
+      <input id="s7Name" placeholder="点位名" style="width:110px">
+      <button class="btn sec" onclick="readS7Single()">单点读</button>
+      <button class="btn sec" onclick="addS7Point()">加入点位表</button>
+    </div>
+    <div class="row">
+      <input id="s7WriteVal" placeholder="写入值" style="width:170px">
+      <button class="btn" style="background:var(--red);color:#fff" onclick="writeS7Single()">单点写入(需确认)</button>
+      <span id="s7SingleOut" style="font-size:12px;color:var(--ok)"></span>
+    </div>
+    <table style="margin-top:8px">
+      <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>实时值</th><th>原始HEX</th><th>操作</th></tr></thead>
+      <tbody id="s7Body"></tbody>
+    </table>
+    <div class="row" style="margin-top:8px">
+      <button class="btn sec" onclick="importS7Json()">导入JSON点位表</button>
+      <button class="btn sec" onclick="exportS7Json()">导出JSON</button>
+    </div>
+  </div>
+</section>
 </main>
 <script>
 var STATE={devices:[],ifaces:[],scan_running:false,scan_msg:"",http_favorites:[]};
@@ -341,6 +445,148 @@ function renderWifi(){
  document.getElementById("wifiChannels").innerHTML=chHtml;
 }
 setInterval(function(){if(wifiVisible())loadWifi();},1000);
+
+// --- Serial / UART ---
+var SER_CFG={quick_cmds:[]};
+function serVisible(){return !document.getElementById("tab-serial").classList.contains("hidden");}
+async function loadSerial(){
+  var r=await fetch("/api/serial/status");var d=await r.json();
+  SER_CFG=d.config||{quick_cmds:[]};
+  var sel=document.getElementById("serPort"), cur=sel.value||SER_CFG.port||"";
+  sel.innerHTML=(d.ports||[]).map(function(p){return "<option value='"+esc(p.port)+"'>"+esc(p.name+" ("+p.label+")")+"</option>";}).join("")||"<option value=''>未检测到串口</option>";
+  if(cur)sel.value=cur;
+  if(SER_CFG.baudrate)document.getElementById("serBaud").value=String(SER_CFG.baudrate);
+  renderSerial(d.status);
+  document.getElementById("serQuick").innerHTML=(SER_CFG.quick_cmds||[]).map(function(c,i){return "<button class='btn sec' onclick='useSerQuick("+i+")'>"+esc(c.name||c.data)+"</button>";}).join("");
+}
+function useSerQuick(i){var c=(SER_CFG.quick_cmds||[])[i];if(!c)return;document.getElementById("serTx").value=c.data||"";document.getElementById("serHex").checked=!!c.is_hex;document.getElementById("serEnd").value=c.line_ending||"crlf";}
+function renderSerial(st){
+  if(!st)return;
+  document.getElementById("serStatus").textContent=(st.open?("已打开 "+st.port+" ("+st.baudrate+" "+st.databits+st.parity+st.stopbits+")"):"未打开")+" | RX:"+st.rx_bytes+"B TX:"+st.tx_bytes+"B"+(st.last_error?(" | 错误: "+st.last_error):"");
+  var hex=document.getElementById("serHex").checked;
+  var lines=(st.logs||[]).map(function(l){return "["+l.ts+"] "+l.dir+"> "+(hex?l.hex:l.ascii);});
+  document.getElementById("serLogs").textContent=lines.join("\n")||"等待串口数据...";
+}
+async function openSerial(){
+  var r=await fetch("/api/serial/open",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({port:document.getElementById("serPort").value,baudrate:Number(document.getElementById("serBaud").value),databits:Number(document.getElementById("serData").value),parity:document.getElementById("serPar").value,stopbits:Number(document.getElementById("serStop").value)})});
+  var d=await r.json();if(!d.ok)alert(d.msg||"打开失败");renderSerial(d.status);
+}
+async function closeSerial(){var r=await fetch("/api/serial/close",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});var d=await r.json();renderSerial(d.status);}
+async function sendSerial(){var r=await fetch("/api/serial/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data:document.getElementById("serTx").value,hex:document.getElementById("serHex").checked,line_ending:document.getElementById("serEnd").value})});var d=await r.json();if(!d.ok)alert(d.msg||"发送失败");renderSerial(d.status);}
+async function clearSerial(){var r=await fetch("/api/serial/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});var d=await r.json();renderSerial(d.status);}
+setInterval(function(){if(serVisible())loadSerial();},1000);
+
+// --- Modbus TCP ---
+var MB_CFG={points:[]}, MB_RES=[], mbTimer=null;
+async function loadModbus(){
+  var r=await fetch("/api/modbus/config");MB_CFG=await r.json();
+  document.getElementById("mbHost").value=MB_CFG.host||"";
+  document.getElementById("mbPort").value=MB_CFG.port||502;
+  document.getElementById("mbUid").value=MB_CFG.unit_id||1;
+  document.getElementById("mbOrder").value=MB_CFG.byte_order||"ABCD";
+  document.getElementById("mbLock").checked=MB_CFG.readonly_lock!==false;
+  renderModbusTable();
+}
+function mbCfgObj(){return {host:document.getElementById("mbHost").value,port:Number(document.getElementById("mbPort").value||502),unit_id:Number(document.getElementById("mbUid").value||1),byte_order:document.getElementById("mbOrder").value,readonly_lock:document.getElementById("mbLock").checked,points:MB_CFG.points||[]};}
+async function saveModbusCfg(){MB_CFG=mbCfgObj();await fetch("/api/modbus/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(MB_CFG)});renderModbusTable();}
+function addMbPoint(){
+  MB_CFG.points=MB_CFG.points||[];
+  var fc=Number(document.getElementById("mbFc").value), addr=document.getElementById("mbAddr").value.trim()||"0", dt=document.getElementById("mbType").value, nm=document.getElementById("mbName").value.trim()||("FC"+fc+":"+addr);
+  MB_CFG.points.push({name:nm,fc:fc,address:addr,dtype:dt,count:1,byte_order:document.getElementById("mbOrder").value});
+  saveModbusCfg();
+}
+function delMbPoint(i){MB_CFG.points.splice(i,1);MB_RES.splice(i,1);saveModbusCfg();}
+async function pollModbus(){
+  var r=await fetch("/api/modbus/poll",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(mbCfgObj())});
+  var d=await r.json();MB_RES=d.results||[];renderModbusTable();
+}
+function toggleMbPoll(){
+  if(mbTimer){clearInterval(mbTimer);mbTimer=null;document.getElementById("mbPollBtn").textContent="开启轮询(1s)";}
+  else{pollModbus();mbTimer=setInterval(pollModbus,1000);document.getElementById("mbPollBtn").textContent="停止轮询";}
+}
+async function readMbSingle(){
+  var body=mbCfgObj();body.point={fc:Number(document.getElementById("mbFc").value),address:document.getElementById("mbAddr").value,dtype:document.getElementById("mbType").value,byte_order:body.byte_order};
+  var r=await fetch("/api/modbus/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  var d=await r.json();document.getElementById("mbSingleOut").textContent=d.ok?("值: "+d.display+"  ["+d.raw+"]  "+d.rtt_ms+"ms"):("失败: "+d.error);
+}
+async function writeMbSingle(ptOverride, valOverride){
+  var body=mbCfgObj();
+  if(body.readonly_lock){alert("只读锁已开启，请先取消勾选「只读锁」再写入");return;}
+  var pt=ptOverride||{fc:Number(document.getElementById("mbFc").value),address:document.getElementById("mbAddr").value,dtype:document.getElementById("mbType").value,byte_order:body.byte_order};
+  var val=valOverride!==undefined?valOverride:document.getElementById("mbWriteVal").value;
+  if(!confirm("确认写入 Modbus PLC?\n目标: "+body.host+":"+body.port+" ID:"+body.unit_id+"\n点位: FC0"+pt.fc+" 地址 "+pt.address+" ("+pt.dtype+")\n新值: "+val))return;
+  body.point=pt;body.value=val;body.confirm=true;
+  var r=await fetch("/api/modbus/write",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  var d=await r.json();document.getElementById("mbSingleOut").textContent=d.ok?("写入成功 ("+d.rtt_ms+"ms)"):("写入失败: "+d.error);if(d.ok)pollModbus();
+}
+function renderModbusTable(){
+  document.getElementById("mbBody").innerHTML=(MB_CFG.points||[]).map(function(p,i){
+    var res=MB_RES[i];
+    var v=res?(res.ok?"<b style='color:var(--ok)'>"+esc(res.display)+"</b>":"<span style='color:var(--red)' title='"+esc(res.error)+"'>ERR</span>"):"--";
+    return "<tr><td>"+esc(p.name)+"</td><td>FC0"+p.fc+"</td><td>"+esc(p.address)+"</td><td>"+esc(p.dtype)+"</td><td>"+esc(p.byte_order||MB_CFG.byte_order)+"</td><td>"+v+"</td><td><code>"+esc(res&&res.raw||"")+"</code></td><td><button class='btn sec' onclick='writeMbRow("+i+")'>写</button> <button class='btn sec' onclick='delMbPoint("+i+")'>删</button></td></tr>";
+  }).join("")||"<tr><td colspan='8' style='color:var(--mut)'>暂无点位</td></tr>";
+}
+function writeMbRow(i){var p=MB_CFG.points[i];var v=prompt("写入 "+p.name+" ("+p.dtype+") 新值:");if(v!==null)writeMbSingle(p,v);}
+function importMbJson(){var s=prompt("粘贴点位表 JSON 数组:");if(!s)return;try{var a=JSON.parse(s);if(Array.isArray(a)){MB_CFG.points=a;saveModbusCfg();}}catch(e){alert("JSON 格式错误");}}
+function exportMbJson(){prompt("复制 Modbus 点位表 JSON:",JSON.stringify(MB_CFG.points||[],null,2));}
+
+// --- Siemens S7 ---
+var S7_CFG={points:[]}, S7_RES=[], s7Timer=null;
+var S7_PRESETS={"S7-1200/1500":[0,1],"S7-300":[0,2],"S7-400":[0,3],"S7-200 SMART":[0,1]};
+function onS7Model(){var m=document.getElementById("s7Model").value;if(S7_PRESETS[m]){document.getElementById("s7Rack").value=S7_PRESETS[m][0];document.getElementById("s7Slot").value=S7_PRESETS[m][1];}}
+async function loadS7(){
+  var r=await fetch("/api/s7/config");S7_CFG=await r.json();
+  document.getElementById("s7Host").value=S7_CFG.host||"";
+  document.getElementById("s7Port").value=S7_CFG.port||102;
+  document.getElementById("s7Model").value=S7_CFG.model||"S7-1200/1500";
+  document.getElementById("s7Rack").value=S7_CFG.rack!=null?S7_CFG.rack:0;
+  document.getElementById("s7Slot").value=S7_CFG.slot!=null?S7_CFG.slot:1;
+  document.getElementById("s7Lock").checked=S7_CFG.readonly_lock!==false;
+  renderS7Table();
+}
+function s7CfgObj(){return {host:document.getElementById("s7Host").value,port:Number(document.getElementById("s7Port").value||102),model:document.getElementById("s7Model").value,rack:Number(document.getElementById("s7Rack").value||0),slot:Number(document.getElementById("s7Slot").value||1),readonly_lock:document.getElementById("s7Lock").checked,points:S7_CFG.points||[]};}
+async function saveS7Cfg(){S7_CFG=s7CfgObj();await fetch("/api/s7/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(S7_CFG)});renderS7Table();}
+function addS7Point(){
+  S7_CFG.points=S7_CFG.points||[];
+  var addr=document.getElementById("s7Addr").value.trim().toUpperCase(), dt=document.getElementById("s7Type").value, nm=document.getElementById("s7Name").value.trim()||addr;
+  if(!addr)return;
+  S7_CFG.points.push({name:nm,address:addr,dtype:dt,length:16});
+  saveS7Cfg();
+}
+function delS7Point(i){S7_CFG.points.splice(i,1);S7_RES.splice(i,1);saveS7Cfg();}
+async function pollS7(){
+  var r=await fetch("/api/s7/poll",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(s7CfgObj())});
+  var d=await r.json();S7_RES=d.results||[];renderS7Table();
+}
+function toggleS7Poll(){
+  if(s7Timer){clearInterval(s7Timer);s7Timer=null;document.getElementById("s7PollBtn").textContent="开启轮询(1s)";}
+  else{pollS7();s7Timer=setInterval(pollS7,1000);document.getElementById("s7PollBtn").textContent="停止轮询";}
+}
+async function readS7Single(){
+  var body=s7CfgObj();body.point={address:document.getElementById("s7Addr").value,dtype:document.getElementById("s7Type").value};
+  var r=await fetch("/api/s7/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  var d=await r.json();document.getElementById("s7SingleOut").textContent=d.ok?("值: "+d.display+"  ["+d.raw+"]  "+d.rtt_ms+"ms"):("失败: "+d.error);
+}
+async function writeS7Single(ptOverride, valOverride){
+  var body=s7CfgObj();
+  if(body.readonly_lock){alert("只读锁已开启，请先取消勾选「只读锁」再写入");return;}
+  var pt=ptOverride||{address:document.getElementById("s7Addr").value,dtype:document.getElementById("s7Type").value};
+  var val=valOverride!==undefined?valOverride:document.getElementById("s7WriteVal").value;
+  if(!confirm("确认写入西门子 S7 PLC?\n目标: "+body.host+":"+body.port+" ("+body.model+" R"+body.rack+"/S"+body.slot+")\n点位: "+pt.address+" ("+pt.dtype+")\n新值: "+val))return;
+  body.point=pt;body.value=val;body.confirm=true;
+  var r=await fetch("/api/s7/write",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  var d=await r.json();document.getElementById("s7SingleOut").textContent=d.ok?("写入成功 ("+d.rtt_ms+"ms)"):("写入失败: "+d.error);if(d.ok)pollS7();
+}
+function renderS7Table(){
+  document.getElementById("s7Body").innerHTML=(S7_CFG.points||[]).map(function(p,i){
+    var res=S7_RES[i];
+    var v=res?(res.ok?"<b style='color:var(--ok)'>"+esc(res.display)+"</b>":"<span style='color:var(--red)' title='"+esc(res.error)+"'>ERR</span>"):"--";
+    return "<tr><td>"+esc(p.name)+"</td><td><code>"+esc(p.address)+"</code></td><td>"+esc(p.dtype)+"</td><td>"+v+"</td><td><code>"+esc(res&&res.raw||"")+"</code></td><td><button class='btn sec' onclick='writeS7Row("+i+")'>写</button> <button class='btn sec' onclick='delS7Point("+i+")'>删</button></td></tr>";
+  }).join("")||"<tr><td colspan='6' style='color:var(--mut)'>暂无点位</td></tr>";
+}
+function writeS7Row(i){var p=S7_CFG.points[i];var v=prompt("写入 "+p.address+" ("+p.dtype+") 新值:");if(v!==null)writeS7Single(p,v);}
+function importS7Json(){var s=prompt("粘贴 S7 点位表 JSON 数组:");if(!s)return;try{var a=JSON.parse(s);if(Array.isArray(a)){S7_CFG.points=a;saveS7Cfg();}}catch(e){alert("JSON 格式错误");}}
+function exportS7Json(){prompt("复制 S7 点位表 JSON:",JSON.stringify(S7_CFG.points||[],null,2));}
 </script>
 </body>
 </html>

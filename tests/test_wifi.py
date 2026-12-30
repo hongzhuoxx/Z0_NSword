@@ -189,9 +189,8 @@ class TestWifi(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, patch.dict("os.environ", {"XDG_DATA_HOME": td}):
             ui = NetSwordUI(preview=True)
         ui.load_wifi_sample()
-        ui.tab = 2
-        self.assertTrue(ui.handle_key("7"))
-        self.assertEqual(ui.active_tool, 6)
+        ui.push_screen("wifi")
+        self.assertEqual(ui.current_screen(), "wifi")
         ui.handle_key("S")
         self.assertEqual(ui.wifi_sort, "channel")
         ui.handle_key("ENTER")
@@ -208,8 +207,8 @@ class TestWifi(unittest.TestCase):
         for view in range(3):
             ui.wifi_view = view
             self.assertEqual(ui.render().size, (320, 170))
-        ui.handle_key("ESC")
-        self.assertIsNone(ui.active_tool)
+        ui.handle_key("ESC_SHORT")
+        self.assertEqual(ui.current_screen(), "menu")
         ui.wifi.close()
 
 

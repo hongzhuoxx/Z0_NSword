@@ -11,6 +11,9 @@ from urllib.parse import urlparse
 
 from . import __version__
 from .discovery import CATEGORIES
+from .modbus import BYTE_ORDERS, MODBUS_TYPES, poll_modbus_points, read_modbus_point, write_modbus_point
+from .s7 import S7_MODEL_NAMES, S7_MODELS, S7_TYPES, poll_s7_points, read_s7_point, write_s7_point
+from .serial_tool import BAUD_RATES, SerialManager, list_serial_ports
 from .tools import (
     DNS_RESOLVERS,
     DNS_TYPES,
@@ -51,6 +54,7 @@ class EphemeralWebServer:
         self._thread: threading.Thread | None = None
         self.running = False
         self.wifi: Any = None
+        self.serial_mgr: SerialManager | None = None
 
     def start(self) -> bool:
         parent = self
@@ -106,6 +110,21 @@ class EphemeralWebServer:
                         return
                     parent.wifi.activate(web=True)
                     self._send_json(parent.wifi.snapshot())
+                    return
+                if parsed.path == "/api/modbus/config":
+                    self._send_json(parent.store.get_modbus())
+                    return
+                if parsed.path == "/api/s7/config":
+                    self._send_json(parent.store.get_s7())
+                    return
+                if parsed.path == "/api/serial/status":
+                    mgr = parent.serial_mgr
+                    self._send_json({
+                        "ports": list_serial_ports(),
+                        "status": mgr.status() if mgr else {"open": False, "logs": []},
+                        "config": parent.store.get_serial(),
+                        "baud_rates": BAUD_RATES,
+                    })
                     return
                 if parsed.path == "/api/export":
                     fmt = "csv" if "fmt=csv" in (parsed.query or "") else "json"
@@ -208,6 +227,109 @@ class EphemeralWebServer:
                     t = str(body.get("target", "")).strip()
                     parent.store.add_history("trace", t)
                     self._send_json(run_traceroute(t))
+                    return
+                if parsed.path == "/api/modbus/config":
+                    saved = parent.store.save_modbus(body)
+                    self._send_json({"ok": True, "config": saved})
+                    return
+                if parsed.path == "/api/modbus/read":
+                    cfg = dict(parent.store.get_modbus())
+                    cfg.update({k: body[k] for k in ("host", "port", "unit_id", "byte_order", "timeout") if k in body})
+                    pt = body.get("point") if isinstance(body.get("point"), dict) else body
+                    self._send_json(read_modbus_point(cfg, pt))
+                    return
+                if parsed.path == "/api/modbus/write":
+                    cfg = dict(parent.store.get_modbus())
+                    if cfg.get("readonly_lock", True) and not body.get("override_lock"):
+                        self._send_json({"ok": False, "error": "只读锁已开启，请先关闭只读锁后再写入"})
+                        return
+                    if not body.get("confirm"):
+                        self._send_json({"ok": False, "error": "写入前需二次确认"})
+                        return
+                    cfg.update({k: body[k] for k in ("host", "port", "unit_id", "byte_order", "timeout") if k in body})
+                    pt = body.get("point") if isinstance(body.get("point"), dict) else body
+                    self._send_json(write_modbus_point(cfg, pt, body.get("value", "")))
+                    return
+                if parsed.path == "/api/modbus/poll":
+                    cfg = dict(parent.store.get_modbus())
+                    cfg.update({k: body[k] for k in ("host", "port", "unit_id", "byte_order", "timeout") if k in body})
+                    pts = body.get("points") if isinstance(body.get("points"), list) else cfg.get("points", [])
+                    self._send_json({"ok": True, "results": poll_modbus_points(cfg, pts)})
+                    return
+                if parsed.path == "/api/s7/config":
+                    saved = parent.store.save_s7(body)
+                    self._send_json({"ok": True, "config": saved})
+                    return
+                if parsed.path == "/api/s7/read":
+                    cfg = dict(parent.store.get_s7())
+                    cfg.update({k: body[k] for k in ("host", "port", "model", "rack", "slot", "timeout") if k in body})
+                    pt = body.get("point") if isinstance(body.get("point"), dict) else body
+                    self._send_json(read_s7_point(cfg, pt))
+                    return
+                if parsed.path == "/api/s7/write":
+                    cfg = dict(parent.store.get_s7())
+                    if cfg.get("readonly_lock", True) and not body.get("override_lock"):
+                        self._send_json({"ok": False, "error": "只读锁已开启，请先关闭只读锁后再写入"})
+                        return
+                    if not body.get("confirm"):
+                        self._send_json({"ok": False, "error": "写入前需二次确认"})
+                        return
+                    cfg.update({k: body[k] for k in ("host", "port", "model", "rack", "slot", "timeout") if k in body})
+                    pt = body.get("point") if isinstance(body.get("point"), dict) else body
+                    self._send_json(write_s7_point(cfg, pt, body.get("value", "")))
+                    return
+                if parsed.path == "/api/s7/poll":
+                    cfg = dict(parent.store.get_s7())
+                    cfg.update({k: body[k] for k in ("host", "port", "model", "rack", "slot", "timeout") if k in body})
+                    pts = body.get("points") if isinstance(body.get("points"), list) else cfg.get("points", [])
+                    self._send_json({"ok": True, "results": poll_s7_points(cfg, pts)})
+                    return
+                if parsed.path == "/api/serial/open":
+                    mgr = parent.serial_mgr
+                    if mgr is None:
+                        self._send_json({"ok": False, "error": "串口管理器不可用"}, status=404)
+                        return
+                    ok, msg = mgr.open(
+                        str(body.get("port", "")),
+                        baudrate=int(body.get("baudrate", 115200)),
+                        databits=int(body.get("databits", 8)),
+                        parity=str(body.get("parity", "N")),
+                        stopbits=int(body.get("stopbits", 1)),
+                    )
+                    parent.store.save_serial({
+                        "port": str(body.get("port", "")),
+                        "baudrate": int(body.get("baudrate", 115200)),
+                        "databits": int(body.get("databits", 8)),
+                        "parity": str(body.get("parity", "N")),
+                        "stopbits": int(body.get("stopbits", 1)),
+                    })
+                    self._send_json({"ok": ok, "msg": msg, "status": mgr.status()})
+                    return
+                if parsed.path == "/api/serial/close":
+                    if parent.serial_mgr:
+                        parent.serial_mgr.close()
+                    self._send_json({"ok": True, "status": parent.serial_mgr.status() if parent.serial_mgr else {}})
+                    return
+                if parsed.path == "/api/serial/send":
+                    mgr = parent.serial_mgr
+                    if mgr is None:
+                        self._send_json({"ok": False, "error": "串口管理器不可用"}, status=404)
+                        return
+                    ok, msg = mgr.send(
+                        str(body.get("data", "")),
+                        is_hex=bool(body.get("hex", False)),
+                        line_ending=str(body.get("line_ending", "crlf")),
+                    )
+                    self._send_json({"ok": ok, "msg": msg, "status": mgr.status()})
+                    return
+                if parsed.path == "/api/serial/clear":
+                    if parent.serial_mgr:
+                        parent.serial_mgr.clear_logs()
+                    self._send_json({"ok": True, "status": parent.serial_mgr.status() if parent.serial_mgr else {}})
+                    return
+                if parsed.path == "/api/serial/quick_cmds":
+                    saved = parent.store.save_serial({"quick_cmds": body.get("quick_cmds", [])})
+                    self._send_json({"ok": True, "config": saved})
                     return
                 self.send_error(404)
 

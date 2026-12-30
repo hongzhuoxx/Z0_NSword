@@ -1,22 +1,22 @@
 {
   "package_name": "netsword",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "app_name": "Z0_NetSword",
   "bin_name": "NetSword",
-  "description": "Z0_NetSword (网剑) - Non-root LAN device scanner and network toolbox for M5Stack Cardputer Zero",
+  "description": "Z0_NetSword (网剑) - Non-root LAN detector, network, serial & PLC toolbox for M5Stack Cardputer Zero",
   "store": {
-    "summary": "网剑：局域网设备识别、Wi-Fi 分析与非root网络工具箱，支持手机网页端",
-    "description": "Z0_NetSword（网剑）是专为 M5Stack Cardputer Zero 打造的纯非 root 局域网设备探测与网络工具箱。\n\n- 局域网设备探测：支持有线/Wi-Fi 切换，结合并发 Ping/TCP 探活、内核 ARP 表、mDNS/Bonjour、SSDP/UPnP、NetBIOS 与离线 MAC 厂商库，自动将设备归类为路由器/网关、电脑、手机/平板、IoT、摄像头、NAS/服务器、打印机、未知，并高亮标注新接入/陌生设备\n- 设备详情与一键联动：查看 IP、MAC、厂商、主机名、分类依据与开放端口，按 P/O/H 直接带入 IP 进入 Ping、端口扫描或 HTTP 测试\n- 7 合 1 网络工具箱：Ping（含实时延迟曲线、丢包、抖动及 TCP-Ping）、端口测试（单端口/范围/预设 + Banner 抓取）、TCP/UDP 客户端与非 root 监听（≥1024）、HTTP 工具（GET/POST/HEAD、DNS/连接/TLS/TTFB/总耗时拆分、JSON 格式化、HTTPS 证书有效期与收藏）、DNS 查询（A/AAAA/CNAME/MX/TXT/PTR）、无 root 路由追踪\n- Wi-Fi 分析仪：列出附近 2.4/5 GHz 热点的 SSID、BSSID、厂商、信道、信号和加密方式，支持按信号或信道排序并高亮当前连接；显示 2.4/5 GHz 信道拥挤度和推荐信道，实时显示已连接热点的信号曲线，帮助寻找信号盲区；手机网页端也可使用。扫描不会断开当前 Wi-Fi。\n- 历史对比与导出：自动对比上次扫描的新增与离线设备，支持导出 JSON/CSV 报告\n- 临时手机网页端：仅在应用打开时运行于 8089 端口，方便在手机/电脑上查看可排序大表格、给设备打备注、输入长网址与 POST 请求体，退出应用自动停止",
+    "summary": "网剑：局域网侦测、Wi-Fi分析、串口与Modbus/S7工控调试工具箱，支持手机网页端",
+    "description": "Z0_NetSword（网剑）v0.2.0 是专为 M5Stack Cardputer Zero 打造的纯非 root 网络、串口与工业协议口袋工具箱。\n\n- 全新分层功能菜单：开机进入 4 大分类入口（网络侦测 / 网络诊断 / 协议调试 / 工业协议），每项功能独享 320×170 全屏独立界面；短按 Esc 逐级返回上一步，长按 Esc（约 0.75 秒）任意界面安全退出\n- 网络侦测：局域网设备扫描与完整 IEEE 厂商识别（含新增设备高亮、随机 MAC 标注、历史对比与 JSON/CSV 导出），以及 Wi-Fi 分析仪（2.4/5G 热点列表、信道拥挤图与实时信号曲线）\n- 网络诊断：Ping 测试（ICMP/TCP 连续延迟波形与抖动）、端口扫描（预设/范围与 Banner）、非 root 路由追踪、DNS 查询\n- 协议调试：TCP/UDP 客户端与监听、HTTP 请求工具（耗时拆分与 TLS 证书有效期）、串口通讯工具（UART 自动枚举 ttyUSB/ttyACM、波特率与数据帧配置、ASCII/HEX 收发与快捷指令）\n- 工业协议：纯 Python Modbus TCP（FC01-06/15/16、多数据类型与 ABCD/CDAB/BADC/DCBA 字节序、1s 定时轮询）与西门子 S7（ISO-on-TCP 102 端口，支持 S7-200 SMART/300/400/1200/1500 的 DB/M/I/Q 读写），内置默认只读锁与写入二次确认弹窗，防止误触现场设备\n- 临时手机网页端：仅在应用打开时运行于 8089 端口，支持手机编辑点位表、串口收发与大表格查看，退出应用即停",
     "categories": [
       "System Tools"
     ],
     "screenshots": [
-      "store-screenshots/01_overview.png",
-      "store-screenshots/02_devices.png",
-      "store-screenshots/03_device_detail.png",
-      "store-screenshots/08_wifi_analyzer.png",
-      "store-screenshots/09_wifi_channels.png",
-      "store-screenshots/05_tool_ping.png"
+      "store-screenshots/01_main_menu.png",
+      "store-screenshots/04_lan_devices.png",
+      "store-screenshots/06_wifi_analyzer.png",
+      "store-screenshots/10_tool_serial.png",
+      "store-screenshots/11_modbus_tcp.png",
+      "store-screenshots/12_siemens_s7.png"
     ],
     "icon": "assets/store_icon_256.png",
     "license": "GPL-3.0-only",
@@ -37,11 +37,11 @@
     "locales": {
       "zh-CN": {
         "title": "Z0_NetSword 网剑",
-        "summary": "网剑：局域网设备识别、Wi-Fi 分析与非root网络工具箱，支持手机网页端"
+        "summary": "网剑：局域网侦测、Wi-Fi分析、串口与Modbus/S7工控调试工具箱，支持手机网页端"
       },
       "en": {
         "title": "Z0_NetSword",
-        "summary": "LAN device detector, Wi-Fi analyzer & non-root network toolbox for Cardputer Zero"
+        "summary": "LAN detector, Wi-Fi analyzer, Serial UART & Modbus/S7 PLC toolbox for Cardputer Zero"
       }
     },
     "source_repo": "https://github.com/hongzhuoxx/Z0_NetSword"

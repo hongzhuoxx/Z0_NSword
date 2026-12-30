@@ -45,7 +45,7 @@ class WifiUIMixin:
                 self.wifi.activate()
 
     def wifi_leave_detail(self) -> bool:
-        if self.tab == 2 and self.active_tool == 6 and self.wifi_detail:
+        if self.current_screen() == "wifi" and self.wifi_detail:
             self.wifi_detail = False
             return True
         return False
@@ -113,7 +113,7 @@ class WifiUIMixin:
             ]
             for i, line in enumerate(lines):
                 draw.text((12, 46 + i * 16), trunc(draw, line, f.small, W - 24), font=f.small, fill=TEXT if i < 4 else DIM)
-            draw.text((6, 136), "Esc/Enter 返回列表    R 重新扫描", font=f.tiny, fill=DIM)
+            draw.text((12, 136), "Enter 返回列表    R 重新扫描", font=f.tiny, fill=DIM)
             return
 
         for i, name in enumerate(("热点列表", "信道分布", "实时信号")):
@@ -171,7 +171,7 @@ class WifiUIMixin:
             if st["updated"] and not st["scanning"]:
                 status += f" · {st['updated']}"
             draw.text((6, 124), trunc(draw, status, f.tiny, W - 12), font=f.tiny, fill=DIM)
-            draw.text((6, 137), "Z/C切换 S排序 R扫描 Enter详情 Esc返回", font=f.tiny, fill=MUTED)
+            pass
 
         elif self.wifi_view == 1:
             band = self.wifi_band
@@ -211,7 +211,7 @@ class WifiUIMixin:
                     ly = base + 2 + ((11 if i % 2 else 0) if len(rows) > 14 else 0)
                     col = GREEN if recommended else (SKY if r["channel"] == current_ch else MUTED)
                     draw.text((cx - lw / 2, ly), label, font=f.tiny, fill=col)
-            draw.text((6, 137), "M切换频段 R扫描   绿:推荐  蓝:当前  Z/C切换", font=f.tiny, fill=MUTED)
+            draw.text((6, 137), "绿:推荐信道   蓝:当前信道   M切换2.4G/5G", font=f.tiny, fill=DIM)
 
         else:
             live = st["live"]
@@ -249,7 +249,7 @@ class WifiUIMixin:
                 elif pts:
                     px, py = pts[0]
                     draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill=GREEN)
-            draw.text((6, 137), "每秒更新   Enter重置曲线   Z/C切换   Esc返回", font=f.tiny, fill=MUTED)
+            draw.text((6, 137), "每秒更新   Enter重置曲线", font=f.tiny, fill=DIM)
 
     def load_wifi_sample(self) -> None:
         def row(active: str, ssid: str, mac: str, ch: int, sig: int, sec: str) -> str:

@@ -1,10 +1,9 @@
-"""Polished 320x170 native LCD UI for Z0_NetSword (网剑) on Cardputer Zero."""
+"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NetSword (网剑) v0.2.0."""
 
 from __future__ import annotations
 
 import argparse
 import os
-import sys
 import threading
 import time
 from pathlib import Path
@@ -17,6 +16,8 @@ from .discovery import CATEGORIES, CATEGORY_SHORT, scan_lan
 from .fb import Framebuffer
 from .input import KeyboardInput
 from .netinfo import get_primary_ip, list_interfaces
+from .plc_ui import PlcUIMixin
+from .serial_ui import SerialUIMixin
 from .storage import Store
 from .tools import (
     DNS_RESOLVERS,
@@ -35,7 +36,7 @@ from .wifi_ui import WifiUIMixin
 
 W, H = 320, 170
 
-# High-contrast dark "Crimson Forge / NetSword" palette (distinct from ClashAP)
+# High-contrast dark "Crimson Forge / NetSword" palette
 BG = (11, 14, 24)
 HEADER_BG = (18, 22, 36)
 TAB_BG = (15, 19, 32)
@@ -45,79 +46,89 @@ ROW_SEL = (46, 33, 52)
 BORDER = (46, 58, 86)
 ACCENT = (249, 115, 22)      # Electric orange
 ACCENT_BG = (68, 34, 14)
-CRIMSON = (239, 68, 68)      # New / Alert red
+CRIMSON = (239, 68, 68)      # Alert / Write danger red
 CRIMSON_BG = (76, 20, 28)
 GREEN = (16, 185, 129)
-GREEN_BG = (12, 56, 44)
-SKY = (56, 189, 248)
-SKY_BG = (14, 48, 72)
+GREEN_BG = (14, 58, 46)
 AMBER = (245, 158, 11)
-SLATE_BG = (36, 46, 68)
+AMBER_BG = (68, 48, 12)
+SKY = (56, 189, 248)
 TEXT = (241, 245, 249)
 MUTED = (148, 163, 184)
 DIM = (100, 116, 139)
 
-CAT_COLORS = {
-    "本机": (250, 204, 21),
-    "路由器/网关": ACCENT,
-    "电脑": SKY,
-    "手机/平板": GREEN,
-    "IoT": AMBER,
-    "摄像头": CRIMSON,
-    "NAS/服务器": (168, 85, 247),
-    "打印机": (45, 212, 191),
-    "未知": MUTED,
-}
-
-TOOL_MENU = [
-    ("1", "Ping 延迟与曲线", "ICMP / TCP-Ping 实时测速与抖动"),
-    ("2", "端口测试", "单端口/范围/预设 + Banner识别"),
-    ("3", "TCP / UDP 工具", "客户端收发 / 非root端口监听"),
-    ("4", "HTTP 请求工具", "GET/POST/HEAD 耗时拆分与TLS证书"),
-    ("5", "DNS 查询", "A/AAAA/CNAME/MX/TXT/PTR 解析"),
-    ("6", "路由追踪", "无root逐跳追踪延迟"),
-    ("7", "Wi-Fi 分析仪", "附近热点 / 信道拥挤度 / 实时信号"),
+FONT_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/netsword/fonts/DroidSansFallbackFull.ttf",
+    str(Path(__file__).resolve().parent.parent / "assets" / "fonts" / "DroidSansFallbackFull.ttf"),
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/netsword/fonts/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
 
+# Main Menu categories: (cat_title, [(screen_id, title, subtitle, badge)])
+MENU_CATEGORIES: list[tuple[str, list[tuple[str, str, str, str]]]] = [
+    ("网络侦测", [
+        ("lan", "局域网侦测", "设备扫描 · 厂商识别 · 变更记录", "LAN"),
+        ("wifi", "Wi-Fi 分析仪", "周边热点 · 信道拥挤 · 实时信号", "WiFi"),
+    ]),
+    ("网络诊断", [
+        ("ping", "Ping 测试", "ICMP/TCP 连续延迟与波形", "PING"),
+        ("port", "端口扫描", "常用/自定义端口快速探测", "PORT"),
+        ("trace", "路由追踪", "非root 逐跳路径与延迟", "TRAC"),
+        ("dns", "DNS 查询", "A/AAAA/CNAME/MX/TXT 解析", "DNS"),
+    ]),
+    ("协议调试", [
+        ("tcp", "TCP / UDP", "客户端收发与本机监听调试", "SOCK"),
+        ("http", "HTTP 请求", "耗时分解 · TLS证书 · 收藏", "HTTP"),
+        ("serial", "串口通讯", "UART 收发 · HEX · 快捷指令", "UART"),
+    ]),
+    ("工业协议", [
+        ("modbus", "Modbus TCP", "FC01-16 点位读写与定时轮询", "MBUS"),
+        ("s7", "西门子 S7", "DB/M/I/Q 点位读写与定时轮询", "S7"),
+    ]),
+]
 
-def find_cjk_font() -> str | None:
-    repo_root = Path(__file__).resolve().parent.parent
-    candidates = [
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/netsword/fonts/DroidSansFallbackFull.ttf",
-        str(repo_root / "assets" / "fonts" / "DroidSansFallbackFull.ttf"),
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/netsword/fonts/DejaVuSans.ttf",
-        str(repo_root / "assets" / "fonts" / "DejaVuSans.ttf"),
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ]
-    for p in candidates:
-        if os.path.exists(p):
-            return p
-    return None
+SCREEN_TITLES: dict[str, str] = {
+    "menu": f"{APP_DISPLAY_ZH} v{__version__[:3]}",
+    "lan": "局域网侦测",
+    "lan_detail": "设备详情",
+    "wifi": "Wi-Fi 分析仪",
+    "ping": "Ping 测试",
+    "port": "端口扫描",
+    "trace": "路由追踪",
+    "dns": "DNS 查询",
+    "tcp": "TCP / UDP",
+    "http": "HTTP 请求",
+    "serial": "串口通讯",
+    "modbus": "Modbus TCP",
+    "s7": "西门子 S7",
+}
 
 
 class FontPack:
     def __init__(self) -> None:
-        path = find_cjk_font()
-        if path:
-            self.title = ImageFont.truetype(path, 12)
-            self.body = ImageFont.truetype(path, 11)
-            self.small = ImageFont.truetype(path, 10)
-            self.tiny = ImageFont.truetype(path, 9)
-            self.big = ImageFont.truetype(path, 17)
+        font_path = None
+        for p in FONT_CANDIDATES:
+            if os.path.exists(p):
+                font_path = p
+                break
+        if font_path:
+            self.big = ImageFont.truetype(font_path, 15)
+            self.title = ImageFont.truetype(font_path, 12)
+            self.body = ImageFont.truetype(font_path, 11)
+            self.small = ImageFont.truetype(font_path, 10)
+            self.tiny = ImageFont.truetype(font_path, 9)
         else:
             d = ImageFont.load_default()
-            self.title = d
-            self.body = d
-            self.small = d
-            self.tiny = d
-            self.big = d
+            self.big = self.title = self.body = self.small = self.tiny = d
 
 
 def trunc(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int) -> str:
+    if not text:
+        return ""
     if draw.textlength(text, font=font) <= max_w:
         return text
     ell = "…"
@@ -129,26 +140,6 @@ def trunc(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int) -> str:
         else:
             hi = mid - 1
     return text[:lo] + ell
-
-
-def wrap_detail(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int, max_lines: int = 2) -> list[str]:
-    if draw.textlength(text, font=font) <= max_w:
-        return [text]
-    out: list[str] = []
-    rest = text
-    while rest and len(out) < max_lines - 1:
-        lo, hi = 1, len(rest)
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if draw.textlength(rest[:mid], font=font) <= max_w:
-                lo = mid
-            else:
-                hi = mid - 1
-        out.append(rest[:lo])
-        rest = rest[lo:].lstrip()
-    if rest:
-        out.append(trunc(draw, rest, font, max_w))
-    return out
 
 
 def pill(
@@ -169,7 +160,7 @@ def pill(
     return w
 
 
-class NetSwordUI(WifiUIMixin):
+class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
     def __init__(self, preview: bool = False, web_port: int = 8089) -> None:
         self.fonts = FontPack()
         self.preview = preview
@@ -178,8 +169,13 @@ class NetSwordUI(WifiUIMixin):
         self.tcp_mgr = TcpUdpManager()
         self._lock = threading.Lock()
 
-        # Navigation state
-        self.tab = 0  # 0: 概览, 1: 设备, 2: 工具, 3: 记录
+        # Hierarchical navigation stack (always starts on Main Menu)
+        self.nav_stack: list[str] = ["menu"]
+        self.menu_cat_idx = 0
+        self.menu_item_idx = 0
+
+        # LAN Detective state (inner views: 0=概览, 1=设备, 2=记录)
+        self.lan_view = 0
         self.ifaces: list[dict[str, Any]] = []
         self.iface_idx = 0
         self.devices: list[dict[str, Any]] = []
@@ -187,32 +183,28 @@ class NetSwordUI(WifiUIMixin):
         self.scan_progress = 0.0
         self.scan_msg = "按 Enter 开始扫描局域网"
         self._scan_cancel = threading.Event()
-
-        # Devices tab
         self.filter_options = ["全部", "新增"] + list(CATEGORIES)
         self.filter_idx = 0
         self.dev_idx = 0
         self.dev_scroll = 0
-        self.detail_open = False
+        self.rec_idx = 0
 
-        # Tools tab
-        self.tool_menu_idx = 0
-        self.active_tool: int | None = None  # 0..6
+        # Wi-Fi Analyzer state
         self.wifi_view = 0
         self.wifi_idx = 0
         self.wifi_sort = "signal"
         self.wifi_band = "2.4 GHz"
         self.wifi_detail = False
         self.wifi_selected: dict[str, Any] = {}
-        self.wifi = WifiAnalyzer(view_active=lambda: self.tab == 2 and self.active_tool == 6)
+        self.wifi = WifiAnalyzer(view_active=lambda: self.current_screen() == "wifi")
 
-        # Tool 0: Ping
+        # Ping
         self.ping_target = (self.store.get_history("ping") or ["192.168.1.1"])[0]
         self.ping_mode = "icmp"
         self.ping_tcp_port = 80
         self.ping_sess: PingSession | None = None
 
-        # Tool 1: Port test
+        # Port test
         self.port_host = (self.store.get_history("port") or ["192.168.1.1"])[0]
         self.port_preset_names = list(PORT_PRESETS.keys())
         self.port_preset_idx = 0
@@ -221,7 +213,7 @@ class NetSwordUI(WifiUIMixin):
         self.port_result: dict[str, Any] | None = None
         self.port_scroll = 0
 
-        # Tool 2: TCP/UDP
+        # TCP/UDP
         self.tcp_submode = 0  # 0: TCP客户端, 1: TCP监听, 2: UDP收发
         self.tcp_host = "127.0.0.1"
         self.tcp_port = 8080
@@ -230,7 +222,7 @@ class NetSwordUI(WifiUIMixin):
         self.tcp_crlf = True
         self.tcp_scroll = 0
 
-        # Tool 3: HTTP
+        # HTTP
         self.http_methods = ["GET", "POST", "HEAD"]
         self.http_method_idx = 0
         self.http_url = (self.store.get_history("http_url") or ["https://httpbin.org/get"])[0]
@@ -239,7 +231,7 @@ class NetSwordUI(WifiUIMixin):
         self.http_result: dict[str, Any] | None = None
         self.http_scroll = 0
 
-        # Tool 4: DNS
+        # DNS
         self.dns_name = (self.store.get_history("dns") or ["example.com"])[0]
         self.dns_type_list = list(DNS_TYPES.keys())
         self.dns_type_idx = 0
@@ -248,14 +240,15 @@ class NetSwordUI(WifiUIMixin):
         self.dns_result: dict[str, Any] | None = None
         self.dns_scroll = 0
 
-        # Tool 5: Traceroute
+        # Traceroute
         self.trace_target = (self.store.get_history("trace") or ["223.5.5.5"])[0]
         self.trace_running = False
         self.trace_result: dict[str, Any] | None = None
         self.trace_scroll = 0
 
-        # Records tab
-        self.rec_idx = 0
+        # PLC (Modbus TCP + Siemens S7) & Serial state
+        self._init_plc_state()
+        self._init_serial_state()
 
         # Inline text editor overlay
         self.edit_active = False
@@ -270,7 +263,7 @@ class NetSwordUI(WifiUIMixin):
         self.toast_msg = ""
         self.toast_until = 0.0
 
-        # Web server (only started in live run)
+        # Ephemeral Web server (started only in live run)
         self.web_srv = EphemeralWebServer(
             get_state_cb=self.get_web_state,
             trigger_scan_cb=self.start_scan,
@@ -278,8 +271,8 @@ class NetSwordUI(WifiUIMixin):
             tcp_mgr=self.tcp_mgr,
             port=self.web_port,
         )
-
         self.web_srv.wifi = self.wifi
+        self.web_srv.serial_mgr = self.serial_mgr
 
         if not preview:
             self.refresh_interfaces()
@@ -287,7 +280,40 @@ class NetSwordUI(WifiUIMixin):
                 self.devices = list(self.store.scans[-1].get("devices", []))
                 self.scan_msg = f"上次扫描: {self.store.scans[-1].get('timestamp', '')[-8:]} ({len(self.devices)}台)"
 
-    def toast(self, msg: str, dur: float = 2.2) -> None:
+    # ------------------------------------------------------------------
+    # Navigation stack
+    # ------------------------------------------------------------------
+    def current_screen(self) -> str:
+        return self.nav_stack[-1] if self.nav_stack else "menu"
+
+    def push_screen(self, screen: str) -> None:
+        if self.current_screen() == screen:
+            return
+        self.nav_stack.append(screen)
+        if screen == "wifi":
+            self.wifi_idx = 0
+            self.wifi_view = 0
+            self.wifi_detail = False
+            if not self.preview:
+                self.wifi.activate()
+        elif screen == "serial" and not self.preview:
+            self._refresh_serial_ports()
+
+    def pop_screen(self) -> bool:
+        """Pop one step back. Returns True if popped, False if already on Main Menu."""
+        if len(self.nav_stack) <= 1:
+            self.toast("长按 Esc 退出", 1.5)
+            return False
+        leaving = self.nav_stack.pop()
+        if leaving == "modbus":
+            self.mb_polling = False
+        elif leaving == "s7":
+            self.s7_polling = False
+        elif leaving == "ping" and self.ping_sess and self.ping_sess.running:
+            self.ping_sess.stop()
+        return True
+
+    def toast(self, msg: str, dur: float = 2.0) -> None:
         self.toast_msg = msg
         self.toast_until = time.monotonic() + dur
 
@@ -299,7 +325,7 @@ class NetSwordUI(WifiUIMixin):
     def current_iface(self) -> dict[str, Any]:
         if self.ifaces:
             return self.ifaces[self.iface_idx % len(self.ifaces)]
-        return {"iface": "eth0", "kind": "ethernet", "label": "有线", "ip": "127.0.0.1", "prefix": 24, "subnet": "127.0.0.0/24", "gateway": "", "dns": []}
+        return {"iface": "eth0", "kind": "ethernet", "label": "有线", "ip": "", "prefix": 24, "subnet": "", "gateway": "", "dns": []}
 
     def get_web_state(self) -> dict[str, Any]:
         with self._lock:
@@ -310,19 +336,27 @@ class NetSwordUI(WifiUIMixin):
                 "scan_running": self.scan_running,
                 "scan_progress": self.scan_progress,
                 "scan_msg": self.scan_msg,
+                "scans": list(self.store.scans[-10:]),
+                "diff": self.store.diff_latest_vs_previous(),
+                "http_favorites": self.store.get_http_favorites(),
+                "version": __version__,
             }
 
-    def start_scan(self, iface_idx: int | None = None) -> None:
-        if self.scan_running:
-            return
-        if iface_idx is not None and 0 <= iface_idx < len(self.ifaces):
-            self.iface_idx = iface_idx
-        self.refresh_interfaces()
-        iface_info = self.current_iface()
-        self.scan_running = True
-        self.scan_progress = 0.02
-        self.scan_msg = f"准备扫描 {iface_info.get('subnet', '')}..."
-        self._scan_cancel.clear()
+    def start_scan(self, iface_name: str = "") -> None:
+        with self._lock:
+            if self.scan_running:
+                return
+            self.scan_running = True
+            self.scan_progress = 0.02
+            self.scan_msg = "正在初始化扫描..."
+            self._scan_cancel.clear()
+
+        if iface_name:
+            for idx, item in enumerate(self.ifaces):
+                if item.get("iface") == iface_name:
+                    self.iface_idx = idx
+                    break
+        iface_info = dict(self.current_iface())
 
         def _worker() -> None:
             try:
@@ -360,30 +394,34 @@ class NetSwordUI(WifiUIMixin):
     # ------------------------------------------------------------------
     # Inline text editor
     # ------------------------------------------------------------------
-    def open_editor(self, label: str, initial: str, hist_key: str, cb: Callable[[str], None]) -> None:
+    def open_editor(self, label: str, initial: str, hist: str | list[str], cb: Callable[[str], None]) -> None:
         self.edit_active = True
         self.edit_label = label
         self.edit_buf = initial
         self.edit_cursor = len(initial)
-        self.edit_history = self.store.get_history(hist_key)
+        self.edit_history = self.store.get_history(hist) if isinstance(hist, str) else list(hist)
         self.edit_hist_idx = -1
         self.edit_cb = cb
 
-    def handle_edit_event(self, kind: str, val: str) -> None:
+    def handle_edit_event(self, kind: str, val: str) -> bool:
+        """Returns False if user long-pressed Esc or Ctrl+Q to exit app."""
+        if kind == "KEY" and val in ("ESC_LONG", "QUIT"):
+            self.edit_active = False
+            return False
         if kind == "CHAR":
             self.edit_buf = self.edit_buf[: self.edit_cursor] + val + self.edit_buf[self.edit_cursor :]
             self.edit_cursor += 1
-            return
-        if val == "ESC":
+            return True
+        if val in ("ESC", "ESC_SHORT"):
             self.edit_active = False
-            return
+            return True
         if val == "ENTER":
             txt = self.edit_buf.strip()
             cb = self.edit_cb
             self.edit_active = False
             if cb and txt:
                 cb(txt)
-            return
+            return True
         if val == "BACKSPACE":
             if self.edit_cursor > 0:
                 self.edit_buf = self.edit_buf[: self.edit_cursor - 1] + self.edit_buf[self.edit_cursor :]
@@ -400,232 +438,285 @@ class NetSwordUI(WifiUIMixin):
             self.edit_hist_idx = max(-1, self.edit_hist_idx - 1)
             self.edit_buf = self.edit_history[self.edit_hist_idx] if self.edit_hist_idx >= 0 else ""
             self.edit_cursor = len(self.edit_buf)
+        return True
 
     # ------------------------------------------------------------------
     # Key event handling (navigation mode)
     # ------------------------------------------------------------------
     def handle_key(self, key: str) -> bool:
         """Return False to exit app."""
-        if key == "QUIT":
+        if key in ("QUIT", "ESC_LONG"):
             return False
 
-        # Global ESC behavior: close detail/subtool first, exit only from top-level
-        if key == "ESC":
+        # Confirm modal intercepts keys first
+        if self.confirm_active:
+            if key in ("ESC", "ESC_SHORT", "BACK"):
+                self.confirm_active = False
+                self.confirm_cb = None
+                self.toast("已取消写入")
+            elif key == "ENTER":
+                cb = self.confirm_cb
+                self.confirm_active = False
+                self.confirm_cb = None
+                if cb:
+                    cb()
+            return True
+
+        # Short-press Esc: pop one step back everywhere
+        if key in ("ESC", "ESC_SHORT"):
             if self.wifi_leave_detail():
                 return True
-            if self.tab == 1 and self.detail_open:
-                self.detail_open = False
-                return True
-            if self.tab == 2 and self.active_tool is not None:
-                if self.ping_sess and self.ping_sess.running:
-                    self.ping_sess.stop()
-                self.active_tool = None
-                return True
-            return False
+            self.pop_screen()
+            return True
 
-        # Global tab switching when not inside a sub-view
-        in_subview = (self.tab == 1 and self.detail_open) or (self.tab == 2 and self.active_tool is not None)
-        if not in_subview:
-            if key in ("1", "2", "3", "4") and not (self.tab == 2 and self.active_tool is None):
-                self.tab = int(key) - 1
-                return True
-            if key == "LEFT":
-                self.tab = (self.tab - 1) % 4
-                return True
-            if key == "RIGHT":
-                self.tab = (self.tab + 1) % 4
-                return True
-
-        if self.tab == 0:
-            self._key_overview(key)
-        elif self.tab == 1:
-            self._key_devices(key)
-        elif self.tab == 2:
-            self._key_tools(key)
-        elif self.tab == 3:
-            self._key_records(key)
+        screen = self.current_screen()
+        if screen == "menu":
+            self._key_menu(key)
+        elif screen == "lan":
+            self._key_lan(key)
+        elif screen == "lan_detail":
+            self._key_lan_detail(key)
+        elif screen == "wifi":
+            if not self._key_wifi(key):
+                self.pop_screen()
+        elif screen == "ping":
+            self._key_ping(key)
+        elif screen == "port":
+            self._key_port(key)
+        elif screen == "tcp":
+            self._key_tcp(key)
+        elif screen == "http":
+            self._key_http(key)
+        elif screen == "dns":
+            self._key_dns(key)
+        elif screen == "trace":
+            self._key_trace(key)
+        elif screen == "serial":
+            self._key_serial(key)
+        elif screen == "modbus":
+            self._key_modbus(key)
+        elif screen == "s7":
+            self._key_s7(key)
         return True
 
-    def _key_overview(self, key: str) -> None:
-        if key in ("I", "SPACE", "UP", "DOWN"):
-            if len(self.ifaces) > 1:
-                self.iface_idx = (self.iface_idx + 1) % len(self.ifaces)
-                self.toast(f"切换网卡: {self.current_iface()['iface']}")
-            else:
-                self.refresh_interfaces()
-        elif key in ("ENTER", "R"):
-            self.start_scan()
-
-    def _key_devices(self, key: str) -> None:
-        devs = self.filtered_devices()
-        if self.detail_open:
-            if not devs:
-                self.detail_open = False
-                return
-            d = devs[min(self.dev_idx, len(devs) - 1)]
-            ip = d.get("ip", "")
-            if key == "P":
-                self.ping_target = ip
-                self.detail_open = False
-                self.tab = 2
-                self.active_tool = 0
-                self._start_ping()
-            elif key == "O":
-                self.port_host = ip
-                self.detail_open = False
-                self.tab = 2
-                self.active_tool = 1
-                self._start_port_scan()
-            elif key == "H":
-                self.http_url = f"http://{ip}/"
-                self.detail_open = False
-                self.tab = 2
-                self.active_tool = 3
-                self._start_http()
-            elif key == "BACK":
-                self.detail_open = False
+    def _key_menu(self, key: str) -> None:
+        if key in ("1", "2", "3", "4"):
+            self.menu_cat_idx = int(key) - 1
+            self.menu_item_idx = 0
             return
-
-        if key in ("TAB", "S"):
-            self.filter_idx = (self.filter_idx + 1) % len(self.filter_options)
-            self.dev_idx = 0
-            self.dev_scroll = 0
-        elif key == "UP" and devs:
-            self.dev_idx = (self.dev_idx - 1) % len(devs)
-        elif key == "DOWN" and devs:
-            self.dev_idx = (self.dev_idx + 1) % len(devs)
-        elif key == "ENTER" and devs:
-            self.detail_open = True
+        if key in ("LEFT", "RIGHT", "TAB"):
+            delta = -1 if key == "LEFT" else 1
+            self.menu_cat_idx = (self.menu_cat_idx + delta) % len(MENU_CATEGORIES)
+            self.menu_item_idx = 0
+            return
+        items = MENU_CATEGORIES[self.menu_cat_idx][1]
+        if key == "UP":
+            self.menu_item_idx = (self.menu_item_idx - 1) % len(items)
+        elif key == "DOWN":
+            self.menu_item_idx = (self.menu_item_idx + 1) % len(items)
+        elif key == "ENTER":
+            screen_id = items[self.menu_item_idx][0]
+            self.push_screen(screen_id)
         elif key == "R":
-            self.start_scan()
+            self.refresh_interfaces()
+            self.toast("已刷新网络接口")
 
-    def _key_tools(self, key: str) -> None:
-        if self.active_tool is None:
-            if key in ("1", "2", "3", "4", "5", "6", "7"):
-                self._open_tool(int(key) - 1)
-                return
-            if key == "UP":
-                self.tool_menu_idx = (self.tool_menu_idx - 1) % len(TOOL_MENU)
-            elif key == "DOWN":
-                self.tool_menu_idx = (self.tool_menu_idx + 1) % len(TOOL_MENU)
-            elif key == "ENTER":
-                self._open_tool(self.tool_menu_idx)
+    def _key_lan(self, key: str) -> None:
+        if key in ("1", "2", "3"):
+            self.lan_view = int(key) - 1
             return
-
-        if self.active_tool == 6 and self._key_wifi(key):
+        if key in ("LEFT", "RIGHT", "TAB"):
+            self.lan_view = (self.lan_view + (-1 if key == "LEFT" else 1)) % 3
             return
-
-        if key == "BACK":
-            if self.ping_sess and self.ping_sess.running:
-                self.ping_sess.stop()
-            self.active_tool = None
-            return
-
-        t = self.active_tool
-        if t == 0:  # Ping
-            if key == "ENTER":
-                if self.ping_sess and self.ping_sess.running:
-                    self.ping_sess.stop()
-                    self.toast("已停止Ping")
+        if self.lan_view == 0:
+            if key == "I":
+                self.refresh_interfaces()
+                if self.ifaces:
+                    self.iface_idx = (self.iface_idx + 1) % len(self.ifaces)
+                    self.toast(f"切换到 {self.current_iface().get('iface')}")
+            elif key in ("ENTER", "R"):
+                if self.scan_running:
+                    self._scan_cancel.set()
+                    self.toast("正在停止扫描...")
                 else:
-                    self._start_ping()
-            elif key == "M":
-                self.ping_mode = "tcp" if self.ping_mode == "icmp" else "icmp"
-                self.toast(f"模式: {self.ping_mode.upper()}")
-            elif key == "E":
-                self.open_editor("Ping 目标 (IP/域名)", self.ping_target, "ping", self._set_ping_target)
-        elif t == 1:  # Port
-            if key == "ENTER":
-                self._start_port_scan()
-            elif key == "M":
-                self.port_preset_idx = (self.port_preset_idx + 1) % len(self.port_preset_names)
-                self.port_spec = self.port_preset_names[self.port_preset_idx]
-            elif key == "E":
-                self.open_editor("端口测试目标", self.port_host, "port", lambda v: self._set_attr("port_host", "port", v))
-            elif key == "S":
-                self.open_editor("端口/范围 (如 80,443 或 80-90)", self.port_spec, "tcp_port", lambda v: setattr(self, "port_spec", v))
-            elif key == "UP":
-                self.port_scroll = max(0, self.port_scroll - 1)
-            elif key == "DOWN":
-                self.port_scroll += 1
-        elif t == 2:  # TCP/UDP
-            if key == "M":
-                self.tcp_submode = (self.tcp_submode + 1) % 3
-            elif key == "H":
-                self.tcp_hex = not self.tcp_hex
-                self.toast("发送格式: " + ("HEX" if self.tcp_hex else "TEXT"))
-            elif key == "E":
-                self.open_editor("目标IP:端口", f"{self.tcp_host}:{self.tcp_port}", "tcp_host", self._set_tcp_endpoint)
-            elif key == "S":
-                self.open_editor("发送内容", self.tcp_payload, "tcp_host", lambda v: setattr(self, "tcp_payload", v))
-            elif key == "ENTER":
-                self._tcp_primary_action()
-            elif key == "D":
-                self.tcp_mgr.tcp_disconnect()
-                self.tcp_mgr.tcp_stop_server()
-                self.tcp_mgr.udp_stop_server()
-                self.toast("已断开/停止监听")
-        elif t == 3:  # HTTP
-            if key == "ENTER":
-                self._start_http()
-            elif key == "M":
-                self.http_method_idx = (self.http_method_idx + 1) % len(self.http_methods)
-            elif key == "E":
-                self.open_editor("HTTP URL", self.http_url, "http_url", lambda v: self._set_attr("http_url", "http_url", v))
-            elif key == "S":
-                favs = self.store.get_http_favorites()
-                if favs:
-                    f = favs[self.http_fav_idx % len(favs)]
-                    self.http_fav_idx += 1
-                    self.http_url = f.get("url", self.http_url)
-                    if f.get("method") in self.http_methods:
-                        self.http_method_idx = self.http_methods.index(f["method"])
-                    self.toast(f"收藏: {f.get('name', '')}")
-            elif key == "UP":
-                self.http_scroll = max(0, self.http_scroll - 1)
-            elif key == "DOWN":
-                self.http_scroll += 1
-        elif t == 4:  # DNS
-            if key == "ENTER":
-                self._start_dns()
-            elif key == "M":
-                self.dns_type_idx = (self.dns_type_idx + 1) % len(self.dns_type_list)
-            elif key == "S":
-                self.dns_res_idx = (self.dns_res_idx + 1) % len(DNS_RESOLVERS)
-            elif key == "E":
-                self.open_editor("查询域名/IP", self.dns_name, "dns", lambda v: self._set_attr("dns_name", "dns", v))
-            elif key == "UP":
-                self.dns_scroll = max(0, self.dns_scroll - 1)
-            elif key == "DOWN":
-                self.dns_scroll += 1
-        elif t == 5:  # Traceroute
-            if key == "ENTER":
-                self._start_trace()
-            elif key == "E":
-                self.open_editor("路由追踪目标", self.trace_target, "trace", lambda v: self._set_attr("trace_target", "trace", v))
-            elif key == "UP":
-                self.trace_scroll = max(0, self.trace_scroll - 1)
-            elif key == "DOWN":
-                self.trace_scroll += 1
+                    self.refresh_interfaces()
+                    self.start_scan()
+        elif self.lan_view == 1:
+            devs = self.filtered_devices()
+            if key == "S":
+                self.filter_idx = (self.filter_idx + 1) % len(self.filter_options)
+                self.dev_idx = 0
+                self.dev_scroll = 0
+            elif key == "UP" and devs:
+                self.dev_idx = (self.dev_idx - 1) % len(devs)
+            elif key == "DOWN" and devs:
+                self.dev_idx = (self.dev_idx + 1) % len(devs)
+            elif key == "ENTER" and devs:
+                self.push_screen("lan_detail")
+            elif key == "R":
+                self.start_scan()
+        else:
+            self._key_records(key)
+
+    def _key_lan_detail(self, key: str) -> None:
+        devs = self.filtered_devices()
+        if not devs or self.dev_idx >= len(devs):
+            self.pop_screen()
+            return
+        dev = devs[self.dev_idx]
+        ip = dev.get("ip", "")
+        if key == "BACK":
+            self.pop_screen()
+        elif key == "P" and ip:
+            self.ping_target = ip
+            self.push_screen("ping")
+            self._start_ping()
+        elif key == "O" and ip:
+            self.port_host = ip
+            self.push_screen("port")
+            self._start_port_scan()
+        elif key == "H" and ip:
+            scheme = "https" if 443 in dev.get("open_ports", []) else "http"
+            self.http_url = f"{scheme}://{ip}/"
+            self.push_screen("http")
+            self._start_http()
+        elif key == "M" and ip:
+            self.mb_host = ip
+            self._save_modbus_cfg()
+            self.push_screen("modbus")
+        elif key == "N":
+            dkey = self.store.device_key(dev)
+            def _save_note(txt: str) -> None:
+                self.store.set_note(dkey, txt)
+                dev["note"] = txt
+                self.toast("已保存备注")
+            self.open_editor("设备备注 (如: 客厅电视)", dev.get("note", ""), [], _save_note)
 
     def _key_records(self, key: str) -> None:
-        if key == "E":
+        scans = self.store.scans
+        if key == "UP" and scans:
+            self.rec_idx = (self.rec_idx - 1) % len(scans)
+        elif key == "DOWN" and scans:
+            self.rec_idx = (self.rec_idx + 1) % len(scans)
+        elif key == "E":
             p = self.store.export_scan("json")
-            self.toast(f"已导出 {p.name}")
+            self.toast(f"已导出: {p.name}")
         elif key == "S":
             p = self.store.export_scan("csv")
-            self.toast(f"已导出 {p.name}")
-        elif key == "UP" and self.store.scans:
-            self.rec_idx = max(0, self.rec_idx - 1)
-        elif key == "DOWN" and self.store.scans:
-            self.rec_idx = min(len(self.store.scans) - 1, self.rec_idx + 1)
-        elif key == "ENTER" and self.store.scans:
-            sc = list(reversed(self.store.scans))[self.rec_idx]
-            self.devices = list(sc.get("devices", []))
-            self.tab = 1
-            self.toast(f"已加载 {sc.get('timestamp', '')[-8:]}")
+            self.toast(f"已导出: {p.name}")
+        elif key == "ENTER" and scans:
+            idx = len(scans) - 1 - self.rec_idx
+            if 0 <= idx < len(scans):
+                self.devices = list(scans[idx].get("devices", []))
+                self.lan_view = 1
+                self.dev_idx = 0
+                self.toast("已加载该次扫描结果")
 
+    def _key_ping(self, key: str) -> None:
+        if key == "ENTER":
+            if self.ping_sess and self.ping_sess.running:
+                self.ping_sess.stop()
+            else:
+                self._start_ping()
+        elif key == "T":
+            self.open_editor("Ping 目标 IP/域名", self.ping_target, "ping", self._set_ping_target)
+        elif key == "M":
+            self.ping_mode = "tcp" if self.ping_mode == "icmp" else "icmp"
+            self.toast(f"模式: {'TCP:' + str(self.ping_tcp_port) if self.ping_mode == 'tcp' else 'ICMP'}")
+        elif key == "P" and self.ping_mode == "tcp":
+            def _set_p(v: str) -> None:
+                if v.isdigit():
+                    self.ping_tcp_port = max(1, min(65535, int(v)))
+            self.open_editor("TCP Ping 端口", str(self.ping_tcp_port), [], _set_p)
+
+    def _key_port(self, key: str) -> None:
+        if key == "ENTER":
+            self._start_port_scan()
+        elif key == "T":
+            self.open_editor("目标 IP/域名", self.port_host, "port", lambda v: self._set_attr("port_host", "port", v))
+        elif key == "M":
+            self.port_preset_idx = (self.port_preset_idx + 1) % len(self.port_preset_names)
+            self.port_spec = self.port_preset_names[self.port_preset_idx]
+        elif key == "P":
+            self.open_editor("端口范围 (如 22,80,443,502)", self.port_spec, [], lambda v: setattr(self, "port_spec", v))
+        elif key == "UP":
+            self.port_scroll = max(0, self.port_scroll - 1)
+        elif key == "DOWN":
+            self.port_scroll += 1
+
+    def _key_tcp(self, key: str) -> None:
+        if key == "M":
+            self.tcp_submode = (self.tcp_submode + 1) % 3
+        elif key == "T":
+            self.open_editor("主机:端口 (如 192.168.1.10:8080)", f"{self.tcp_host}:{self.tcp_port}", "tcp_host", self._set_tcp_endpoint)
+        elif key == "E":
+            self.open_editor("发送内容", self.tcp_payload, [], lambda v: setattr(self, "tcp_payload", v))
+        elif key == "H":
+            self.tcp_hex = not self.tcp_hex
+            self.toast("HEX模式" if self.tcp_hex else "文本模式")
+        elif key == "ENTER":
+            self._tcp_primary_action()
+        elif key == "S":
+            if self.tcp_submode == 2:
+                ok, msg = self.tcp_mgr.udp_send(self.tcp_host, self.tcp_port, self.tcp_payload, self.tcp_hex, self.tcp_crlf)
+            else:
+                ok, msg = self.tcp_mgr.tcp_send(self.tcp_payload, self.tcp_hex, self.tcp_crlf)
+            self.toast(msg)
+        elif key == "D":
+            self.tcp_mgr.close_all()
+            self.toast("已断开所有连接")
+
+    def _key_http(self, key: str) -> None:
+        if key == "ENTER":
+            self._start_http()
+        elif key == "T":
+            self.open_editor("HTTP/HTTPS 网址", self.http_url, "http_url", lambda v: self._set_attr("http_url", "http_url", v))
+        elif key == "M":
+            self.http_method_idx = (self.http_method_idx + 1) % len(self.http_methods)
+        elif key == "S":
+            favs = self.store.get_http_favorites()
+            if favs:
+                self.http_fav_idx = (self.http_fav_idx + 1) % len(favs)
+                f = favs[self.http_fav_idx]
+                self.http_url = f["url"]
+                if f.get("method") in self.http_methods:
+                    self.http_method_idx = self.http_methods.index(f["method"])
+                self.toast(f"收藏: {f['name']}")
+        elif key == "A":
+            self.store.add_http_favorite(self.http_url[:20], self.http_methods[self.http_method_idx], self.http_url)
+            self.toast("已收藏当前请求")
+        elif key == "UP":
+            self.http_scroll = max(0, self.http_scroll - 1)
+        elif key == "DOWN":
+            self.http_scroll += 1
+
+    def _key_dns(self, key: str) -> None:
+        if key == "ENTER":
+            self._start_dns()
+        elif key == "T":
+            self.open_editor("查询域名", self.dns_name, "dns", lambda v: self._set_attr("dns_name", "dns", v))
+        elif key == "M":
+            self.dns_type_idx = (self.dns_type_idx + 1) % len(self.dns_type_list)
+        elif key == "S":
+            self.dns_res_idx = (self.dns_res_idx + 1) % len(DNS_RESOLVERS)
+        elif key == "UP":
+            self.dns_scroll = max(0, self.dns_scroll - 1)
+        elif key == "DOWN":
+            self.dns_scroll += 1
+
+    def _key_trace(self, key: str) -> None:
+        if key == "ENTER":
+            self._start_trace()
+        elif key == "T":
+            self.open_editor("追踪目标 IP/域名", self.trace_target, "trace", lambda v: self._set_attr("trace_target", "trace", v))
+        elif key == "UP":
+            self.trace_scroll = max(0, self.trace_scroll - 1)
+        elif key == "DOWN":
+            self.trace_scroll += 1
+
+    # ------------------------------------------------------------------
     # Tool runners
+    # ------------------------------------------------------------------
     def _set_attr(self, attr: str, hist_key: str, val: str) -> None:
         setattr(self, attr, val)
         self.store.add_history(hist_key, val)
@@ -637,19 +728,18 @@ class NetSwordUI(WifiUIMixin):
     def _set_tcp_endpoint(self, val: str) -> None:
         if ":" in val:
             h, p = val.rsplit(":", 1)
-            if h:
-                self.tcp_host = h
-            if p.isdigit():
-                self.tcp_port = int(p)
+            self.tcp_host = h.strip() or self.tcp_host
+            if p.strip().isdigit():
+                self.tcp_port = max(1, min(65535, int(p.strip())))
         else:
-            self.tcp_host = val
-        self.store.add_history("tcp_host", f"{self.tcp_host}:{self.tcp_port}")
+            self.tcp_host = val.strip()
+        self.store.add_history("tcp_host", self.tcp_host)
 
     def _start_ping(self) -> None:
         if self.ping_sess and self.ping_sess.running:
             self.ping_sess.stop()
         self.store.add_history("ping", self.ping_target)
-        self.ping_sess = PingSession(self.ping_target, mode=self.ping_mode, tcp_port=self.ping_tcp_port, count=0)
+        self.ping_sess = PingSession(self.ping_target, mode=self.ping_mode, port=self.ping_tcp_port)
         self.ping_sess.start()
 
     def _start_port_scan(self) -> None:
@@ -670,30 +760,34 @@ class NetSwordUI(WifiUIMixin):
     def _tcp_primary_action(self) -> None:
         st = self.tcp_mgr.status()
         if self.tcp_submode == 0:
-            if not st["tcp_connected"]:
-                ok, msg = self.tcp_mgr.tcp_connect(self.tcp_host, self.tcp_port)
-                self.toast(msg)
+            if st["client_connected"]:
+                self.tcp_mgr.tcp_disconnect()
+                self.toast("已断开 TCP")
             else:
-                ok, msg = self.tcp_mgr.tcp_send(self.tcp_payload, is_hex=self.tcp_hex, crlf=self.tcp_crlf)
+                _, msg = self.tcp_mgr.tcp_connect(self.tcp_host, self.tcp_port)
                 self.toast(msg)
         elif self.tcp_submode == 1:
-            if not st["tcp_server_port"]:
-                ok, msg = self.tcp_mgr.tcp_listen(self.tcp_port)
-                self.toast(msg)
+            if st["server_listening"]:
+                self.tcp_mgr.tcp_stop_server()
+                self.toast("已停止监听")
             else:
-                ok, msg = self.tcp_mgr.tcp_server_broadcast(self.tcp_payload, is_hex=self.tcp_hex, crlf=self.tcp_crlf)
+                _, msg = self.tcp_mgr.tcp_listen(max(1024, self.tcp_port))
                 self.toast(msg)
         else:
-            ok, msg = self.tcp_mgr.udp_send(self.tcp_host, self.tcp_port, self.tcp_payload, is_hex=self.tcp_hex, crlf=self.tcp_crlf)
-            self.toast(msg)
+            if st["udp_listening"]:
+                self.tcp_mgr.udp_stop()
+                self.toast("已停止 UDP 监听")
+            else:
+                _, msg = self.tcp_mgr.udp_listen(max(1024, self.tcp_port))
+                self.toast(msg)
 
     def _start_http(self) -> None:
         if self.http_running:
             return
         self.http_running = True
         self.http_scroll = 0
-        self.store.add_history("http_url", self.http_url)
         method = self.http_methods[self.http_method_idx]
+        self.store.add_history("http_url", self.http_url)
 
         def _w() -> None:
             res = run_http_request(self.http_url, method=method)
@@ -708,12 +802,12 @@ class NetSwordUI(WifiUIMixin):
             return
         self.dns_running = True
         self.dns_scroll = 0
-        self.store.add_history("dns", self.dns_name)
         qtype = self.dns_type_list[self.dns_type_idx]
-        resolver = DNS_RESOLVERS[self.dns_res_idx][1]
+        _, resolver = DNS_RESOLVERS[self.dns_res_idx]
+        self.store.add_history("dns", self.dns_name)
 
         def _w() -> None:
-            res = run_dns_query(self.dns_name, qtype_str=qtype, resolver=resolver)
+            res = run_dns_query(self.dns_name, qtype=qtype, resolver=resolver)
             with self._lock:
                 self.dns_result = res
                 self.dns_running = False
@@ -728,7 +822,7 @@ class NetSwordUI(WifiUIMixin):
         self.store.add_history("trace", self.trace_target)
 
         def _w() -> None:
-            res = run_traceroute(self.trace_target, max_hops=14)
+            res = run_traceroute(self.trace_target)
             with self._lock:
                 self.trace_result = res
                 self.trace_running = False
@@ -736,486 +830,552 @@ class NetSwordUI(WifiUIMixin):
         threading.Thread(target=_w, daemon=True).start()
 
     # ------------------------------------------------------------------
-    # Rendering (320 x 170)
+    # Rendering
     # ------------------------------------------------------------------
-    def render(self) -> Image.Image:
+    def render(self, esc_progress: float = 0.0) -> Image.Image:
         img = Image.new("RGB", (W, H), BG)
         draw = ImageDraw.Draw(img)
-        self._draw_header(draw)
+        screen = self.current_screen()
 
-        if self.tab == 0:
-            self._draw_overview(draw)
-        elif self.tab == 1:
-            if self.detail_open:
+        if screen == "menu":
+            self._draw_menu_header(draw)
+            self._draw_menu_body(draw)
+            self._draw_footer(draw, "↑↓选功能  ←→切分类  Enter进入  长按Esc退出")
+        else:
+            self._draw_feature_header(draw, screen)
+            if screen == "lan":
+                self._draw_lan(draw)
+            elif screen == "lan_detail":
                 self._draw_device_detail(draw)
-            else:
-                self._draw_devices(draw)
-        elif self.tab == 2:
-            if self.active_tool is None:
-                self._draw_tool_menu(draw)
-            else:
-                self._draw_active_tool(draw, self.active_tool)
-        elif self.tab == 3:
-            self._draw_records(draw)
+            elif screen == "wifi":
+                self._draw_wifi(draw)
+            elif screen == "ping":
+                self._draw_tool_ping(draw)
+            elif screen == "port":
+                self._draw_tool_port(draw)
+            elif screen == "tcp":
+                self._draw_tool_tcp(draw)
+            elif screen == "http":
+                self._draw_tool_http(draw)
+            elif screen == "dns":
+                self._draw_tool_dns(draw)
+            elif screen == "trace":
+                self._draw_tool_trace(draw)
+            elif screen == "serial":
+                self._draw_serial(draw)
+            elif screen == "modbus":
+                self._draw_modbus(draw)
+            elif screen == "s7":
+                self._draw_s7(draw)
+            self._draw_footer(draw, self._footer_for(screen))
 
-        self._draw_tabs(draw)
         if self.edit_active:
             self._draw_editor_modal(draw)
+        elif self.confirm_active:
+            self._draw_confirm_modal(draw)
+
         if self.toast_msg and time.monotonic() < self.toast_until:
             self._draw_toast(draw, self.toast_msg)
+
+        if esc_progress > 0.01:
+            self._draw_esc_hold(draw, esc_progress)
+
         return img
 
-    def _draw_header(self, draw: ImageDraw.ImageDraw) -> None:
-        draw.rectangle((0, 0, W, 18), fill=HEADER_BG)
-        draw.line((0, 18, W, 18), fill=BORDER)
-        draw.text((6, 2), APP_NAME, font=self.fonts.title, fill=ACCENT)
-        title_w = draw.textlength(APP_NAME, font=self.fonts.title)
-        draw.text((6 + title_w + 8, 3), APP_DISPLAY_ZH, font=self.fonts.small, fill=MUTED)
-        if self.scan_running:
-            pill(draw, 226, 2, f"扫描 {int(self.scan_progress*100)}%", self.fonts.tiny, ACCENT_BG, ACCENT, px=5, h=13)
-        elif self.web_srv.running or self.preview:
-            pill(draw, 232, 2, f"Web :{self.web_port}", self.fonts.tiny, GREEN_BG, GREEN, px=5, h=13)
+    def _draw_menu_header(self, draw: ImageDraw.ImageDraw) -> None:
+        draw.rectangle((0, 0, W, 19), fill=HEADER_BG)
+        draw.line((0, 19, W, 19), fill=BORDER)
+        draw.text((6, 3), f"{APP_DISPLAY_ZH} v{__version__[:3]}", font=self.fonts.title, fill=ACCENT)
+        iface = self.current_iface()
+        ip = iface.get("ip") or get_primary_ip()
+        net_txt = f"{iface.get('label', '')} {ip}" if ip else "未联网"
+        net_col = TEXT if ip else AMBER
+        draw.text((78, 4), trunc(draw, net_txt, self.fonts.small, 175), font=self.fonts.small, fill=net_col)
+        web_txt = f":{self.web_port}"
+        tw = int(draw.textlength(web_txt, font=self.fonts.tiny)) + 8
+        pill(draw, W - tw - 5, 3, web_txt, self.fonts.tiny, GREEN_BG, GREEN, px=4, h=13)
 
-    def _draw_tabs(self, draw: ImageDraw.ImageDraw) -> None:
-        y0 = H - 19
-        draw.rectangle((0, y0, W, H), fill=TAB_BG)
-        draw.line((0, y0, W, y0), fill=BORDER)
-        labels = ["1概览", "2设备", "3工具", "4记录"]
-        tw = W // 4
-        for i, lbl in enumerate(labels):
-            x0 = i * tw
-            active = i == self.tab
-            if active:
-                draw.rectangle((x0, y0, x0 + tw - 1, H), fill=(26, 32, 52))
-                draw.rectangle((x0 + 4, y0, x0 + tw - 5, y0 + 2), fill=ACCENT)
-            w_txt = draw.textlength(lbl, font=self.fonts.small)
-            draw.text((x0 + (tw - w_txt) / 2, y0 + 4), lbl, font=self.fonts.small, fill=TEXT if active else MUTED)
+    def _draw_menu_body(self, draw: ImageDraw.ImageDraw) -> None:
+        # 4 category tabs (y=22..39)
+        gap = 4
+        tab_w = (W - 12 - gap * 3) // 4
+        for i, (cat_name, _) in enumerate(MENU_CATEGORIES):
+            x0 = 6 + i * (tab_w + gap)
+            x1 = x0 + tab_w
+            active = i == self.menu_cat_idx
+            draw.rounded_rectangle(
+                (x0, 22, x1, 39),
+                radius=4,
+                fill=ACCENT_BG if active else CARD_BG,
+                outline=ACCENT if active else BORDER,
+            )
+            tw = draw.textlength(cat_name, font=self.fonts.small)
+            draw.text((x0 + (tab_w - tw) / 2, 25), cat_name, font=self.fonts.small, fill=ACCENT if active else MUTED)
+
+        # Feature list in selected category (y=43..150)
+        items = MENU_CATEGORIES[self.menu_cat_idx][1]
+        n = len(items)
+        if n <= 3:
+            card_h = 31
+            step = 35
+            y_start = 45
+            for i, (_sid, title, sub, badge) in enumerate(items):
+                y = y_start + i * step
+                sel = i == self.menu_item_idx
+                draw.rounded_rectangle((6, y, W - 6, y + card_h), radius=4, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
+                if sel:
+                    draw.rectangle((7, y + 4, 9, y + card_h - 4), fill=ACCENT)
+                bw = pill(draw, 14, y + 9, badge, self.fonts.tiny, ACCENT_BG if sel else CARD_BG, ACCENT if sel else SKY, px=4, h=13)
+                draw.text((20 + bw, y + 3), title, font=self.fonts.body, fill=TEXT)
+                draw.text((20 + bw, y + 17), trunc(draw, sub, self.fonts.tiny, W - 44 - bw), font=self.fonts.tiny, fill=MUTED)
+                draw.text((W - 18, y + 9), ">", font=self.fonts.body, fill=ACCENT if sel else DIM)
+        else:
+            # 4 items (网络诊断): crisp 24px single-row cards
+            card_h = 24
+            step = 27
+            y_start = 44
+            for i, (_sid, title, sub, badge) in enumerate(items):
+                y = y_start + i * step
+                sel = i == self.menu_item_idx
+                draw.rounded_rectangle((6, y, W - 6, y + card_h), radius=4, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
+                if sel:
+                    draw.rectangle((7, y + 4, 9, y + card_h - 4), fill=ACCENT)
+                bw = pill(draw, 13, y + 5, badge, self.fonts.tiny, ACCENT_BG if sel else CARD_BG, ACCENT if sel else SKY, px=4, h=13)
+                draw.text((19 + bw, y + 5), title, font=self.fonts.small, fill=TEXT)
+                tw = int(draw.textlength(title, font=self.fonts.small))
+                draw.text((25 + bw + tw, y + 6), trunc(draw, sub, self.fonts.tiny, W - 46 - bw - tw), font=self.fonts.tiny, fill=MUTED)
+                draw.text((W - 17, y + 5), ">", font=self.fonts.small, fill=ACCENT if sel else DIM)
+
+    def _draw_feature_header(self, draw: ImageDraw.ImageDraw, screen: str) -> None:
+        draw.rectangle((0, 0, W, 19), fill=HEADER_BG)
+        draw.line((0, 19, W, 19), fill=BORDER)
+        title = SCREEN_TITLES.get(screen, screen)
+        draw.text((6, 3), f"< {title}", font=self.fonts.title, fill=ACCENT)
+
+        # Right status badge per feature
+        if screen == "modbus":
+            txt = "只读锁" if self.mb_readonly else "可写"
+            bg, fg = (GREEN_BG, GREEN) if self.mb_readonly else (CRIMSON_BG, CRIMSON)
+            tw = int(draw.textlength(txt, font=self.fonts.tiny)) + 8
+            pill(draw, W - tw - 5, 3, txt, self.fonts.tiny, bg, fg, px=4, h=13)
+            if self.mb_polling:
+                pill(draw, W - tw - 43, 3, "轮询", self.fonts.tiny, ACCENT_BG, ACCENT, px=4, h=13)
+        elif screen == "s7":
+            txt = "只读锁" if self.s7_readonly else "可写"
+            bg, fg = (GREEN_BG, GREEN) if self.s7_readonly else (CRIMSON_BG, CRIMSON)
+            tw = int(draw.textlength(txt, font=self.fonts.tiny)) + 8
+            pill(draw, W - tw - 5, 3, txt, self.fonts.tiny, bg, fg, px=4, h=13)
+            if self.s7_polling:
+                pill(draw, W - tw - 43, 3, "轮询", self.fonts.tiny, ACCENT_BG, ACCENT, px=4, h=13)
+        elif screen == "serial":
+            opened = self.serial_mgr.is_open
+            txt = "已打开" if opened else "未打开"
+            bg, fg = (GREEN_BG, GREEN) if opened else (ROW_BG, MUTED)
+            tw = int(draw.textlength(txt, font=self.fonts.tiny)) + 8
+            pill(draw, W - tw - 5, 3, txt, self.fonts.tiny, bg, fg, px=4, h=13)
+        else:
+            iface = self.current_iface()
+            ip = iface.get("ip") or get_primary_ip()
+            if ip:
+                iw = int(draw.textlength(ip, font=self.fonts.tiny))
+                draw.text((W - iw - 6, 4), ip, font=self.fonts.tiny, fill=MUTED)
+
+    def _footer_for(self, screen: str) -> str:
+        if screen == "lan":
+            if self.lan_view == 0:
+                return "Enter扫描  I切网卡  ←→切视图  Esc返回"
+            if self.lan_view == 1:
+                return "↑↓选  Enter详情  S筛选  R重扫  Esc返回"
+            return "E导JSON  S导CSV  Enter加载  Esc返回"
+        if screen == "lan_detail":
+            return "P:Ping O:端口 H:HTTP M:Modbus N:备注 Esc返回"
+        if screen == "wifi":
+            return "←→切屏  S排序  M频段  R重扫  Esc返回"
+        if screen == "ping":
+            return "Enter启停  T目标  M模式  P端口  Esc返回"
+        if screen == "port":
+            return "Enter扫描  T目标  M预设  P端口  Esc返回"
+        if screen == "tcp":
+            return "Enter连/听  S发  T地址  E内容  H:HEX  Esc"
+        if screen == "http":
+            return "Enter请求  T网址  M方法  S收藏  A存  Esc"
+        if screen == "dns":
+            return "Enter查询  T域名  M类型  S服务器  Esc返回"
+        if screen == "trace":
+            return "Enter追踪  T目标  ↑↓滚屏  Esc返回"
+        if screen == "serial":
+            return "Enter开关 I口 B波特 M格 H:HEX S发 T编 Esc"
+        if screen == "modbus":
+            if self.mb_view == 0:
+                return "Enter读 R轮询 W写 L锁 I:IP N增 D删 Esc"
+            return "Enter读 W写 M:FC A地址 T型 B序 L锁 Esc"
+        if screen == "s7":
+            if self.s7_view == 0:
+                return "Enter读 R轮询 W写 L锁 I:IP M型 N增 Esc"
+            return "Enter读 W写 A地址 T型 M型 G槽 L锁 Esc"
+        return "Esc返回  长按Esc退出"
+
+    def _draw_footer(self, draw: ImageDraw.ImageDraw, hint: str) -> None:
+        draw.rectangle((0, 154, W, H), fill=HEADER_BG)
+        draw.line((0, 154, W, 154), fill=BORDER)
+        draw.text((6, 157), trunc(draw, hint, self.fonts.tiny, W - 12), font=self.fonts.tiny, fill=MUTED)
+
+    def _draw_esc_hold(self, draw: ImageDraw.ImageDraw, progress: float) -> None:
+        p = max(0.0, min(1.0, progress))
+        draw.rectangle((0, 151, W, H), fill=CRIMSON_BG)
+        draw.rectangle((0, 151, int(W * p), H), fill=CRIMSON)
+        msg = "继续按住 Esc 退出..."
+        mw = draw.textlength(msg, font=self.fonts.small)
+        draw.text(((W - mw) / 2, 154), msg, font=self.fonts.small, fill=TEXT)
+
+    # ------------------------------------------------------------------
+    # LAN Detective (概览 / 设备 / 记录 + 设备详情)
+    # ------------------------------------------------------------------
+    def _draw_lan(self, draw: ImageDraw.ImageDraw) -> None:
+        # Sub-tabs at y=22..36
+        labels = ("1 概览", "2 设备", "3 记录")
+        for i, name in enumerate(labels):
+            x = 6 + i * 64
+            active = self.lan_view == i
+            draw.rounded_rectangle((x, 22, x + 60, 36), radius=3, fill=ACCENT_BG if active else ROW_BG, outline=ACCENT if active else BORDER)
+            tw = draw.textlength(name, font=self.fonts.small)
+            draw.text((x + (60 - tw) / 2, 23), name, font=self.fonts.small, fill=ACCENT if active else MUTED)
+        cnt_s = f"{len(self.devices)}台"
+        cw = draw.textlength(cnt_s, font=self.fonts.tiny)
+        draw.text((W - cw - 8, 24), cnt_s, font=self.fonts.tiny, fill=MUTED)
+
+        if self.lan_view == 0:
+            self._draw_overview(draw)
+        elif self.lan_view == 1:
+            self._draw_devices(draw)
+        else:
+            self._draw_records(draw)
 
     def _draw_overview(self, draw: ImageDraw.ImageDraw) -> None:
-        inf = self.current_iface()
-        # Top info card
-        draw.rounded_rectangle((6, 22, W - 6, 75), radius=5, fill=CARD_BG, outline=BORDER)
-        w1 = pill(draw, 11, 26, f"{inf.get('label','网卡')} {inf.get('iface','')}", self.fonts.tiny, ACCENT_BG, ACCENT, px=5, h=13)
-        ip_str = f"{inf.get('ip','-')}/{inf.get('prefix',24)}"
-        draw.text((16 + w1, 26), trunc(draw, ip_str, self.fonts.body, 195 - w1), font=self.fonts.body, fill=TEXT)
-        if len(self.ifaces) > 1:
-            draw.text((W - 56, 27), "[I]切换", font=self.fonts.tiny, fill=DIM)
+        iface = self.current_iface()
+        draw.rounded_rectangle((6, 40, W - 6, 86), radius=4, fill=CARD_BG, outline=BORDER)
+        draw.text((12, 43), f"{iface.get('label', '网卡')} {iface.get('iface', '-')}", font=self.fonts.body, fill=SKY)
+        gw = iface.get("gateway") or "-"
+        draw.text((104, 44), f"网关 {gw}", font=self.fonts.small, fill=MUTED)
+        sub = iface.get("subnet") or "未获取到网段"
+        draw.text((12, 58), f"网段: {sub}   本机: {iface.get('ip') or '-'}", font=self.fonts.small, fill=TEXT)
+        draw.text((12, 72), trunc(draw, self.scan_msg, self.fonts.tiny, W - 24), font=self.fonts.tiny, fill=ACCENT if self.scan_running else GREEN)
 
-        gw = inf.get("gateway") or "-"
-        dns_list = inf.get("dns") or []
-        dns_str = dns_list[0] if dns_list else "-"
-        draw.text((11, 43), f"网关 {gw}", font=self.fonts.small, fill=MUTED)
-        draw.text((165, 43), f"DNS {dns_str}", font=self.fonts.small, fill=MUTED)
+        # Progress bar
+        draw.rounded_rectangle((6, 90, W - 6, 97), radius=3, fill=ROW_BG, outline=BORDER)
+        pw = int((W - 14) * max(0.0, min(1.0, self.scan_progress)))
+        if pw > 2:
+            draw.rounded_rectangle((7, 91, 7 + pw, 96), radius=2, fill=ACCENT)
 
-        web_url = f"http://{inf.get('ip','127.0.0.1')}:{self.web_port}"
-        draw.text((11, 58), trunc(draw, f"网页端 {web_url}", self.fonts.small, W - 24), font=self.fonts.small, fill=SKY)
-
-        # Scan bar / button
-        draw.rounded_rectangle((6, 79, W - 6, 97), radius=4, fill=ROW_SEL if not self.scan_running else CARD_BG, outline=ACCENT if not self.scan_running else BORDER)
-        if self.scan_running:
-            bw = int((W - 16) * max(0.04, min(1.0, self.scan_progress)))
-            draw.rounded_rectangle((8, 81, 8 + bw, 95), radius=3, fill=ACCENT_BG)
-            draw.text((12, 82), trunc(draw, self.scan_msg, self.fonts.small, W - 26), font=self.fonts.small, fill=ACCENT)
-        else:
-            draw.text((12, 82), trunc(draw, f"[Enter] 扫描网段 · {self.scan_msg}", self.fonts.small, W - 26), font=self.fonts.small, fill=TEXT)
-
-        # 4x2 category counts grid
-        counts = {c: 0 for c in CATEGORIES}
-        new_cnt = 0
+        # Category counts grid
+        counts: dict[str, int] = {}
+        new_n = 0
         for d in self.devices:
-            c = d.get("category", "未知")
-            counts[c] = counts.get(c, 0) + 1
+            cat = d.get("category", "未知")
+            counts[cat] = counts.get(cat, 0) + 1
             if d.get("is_new"):
-                new_cnt += 1
-
-        cells = [
-            ("路由", counts["路由器/网关"], ACCENT),
-            ("电脑", counts["电脑"], SKY),
-            ("手机", counts["手机/平板"], GREEN),
-            ("IoT", counts["IoT"], AMBER),
-            ("摄像", counts["摄像头"], CRIMSON),
-            ("NAS", counts["NAS/服务器"], (168, 85, 247)),
-            ("打印", counts["打印机"], (45, 212, 191)),
-            ("新增" if new_cnt else "未知", new_cnt if new_cnt else counts["未知"], CRIMSON if new_cnt else MUTED),
+                new_n += 1
+        pills_data = [
+            ("总计", len(self.devices), ACCENT),
+            ("新增", new_n, CRIMSON if new_n else MUTED),
+            ("电脑", counts.get("电脑", 0), SKY),
+            ("手机", counts.get("手机/平板", 0), GREEN),
+            ("IoT", counts.get("IoT", 0), AMBER),
+            ("路由", counts.get("路由器/网关", 0), TEXT),
+            ("NAS", counts.get("NAS/服务器", 0), SKY),
+            ("监控", counts.get("摄像头", 0), MUTED),
         ]
-        cw = (W - 12 - 9) // 4
-        for idx, (lbl, cnt, col) in enumerate(cells):
-            r = idx // 4
-            c_idx = idx % 4
-            x = 6 + c_idx * (cw + 3)
-            y = 102 + r * 23
-            draw.rounded_rectangle((x, y, x + cw, y + 20), radius=4, fill=CARD_BG, outline=CRIMSON if (lbl == "新增" and cnt > 0) else BORDER)
-            draw.text((x + 5, y + 4), lbl, font=self.fonts.small, fill=MUTED)
-            num_s = str(cnt)
-            nw = draw.textlength(num_s, font=self.fonts.body)
-            draw.text((x + cw - nw - 6, y + 3), num_s, font=self.fonts.body, fill=col)
+        for idx, (lbl, val, col) in enumerate(pills_data):
+            r, c = divmod(idx, 4)
+            x = 6 + c * 78
+            y = 102 + r * 24
+            draw.rounded_rectangle((x, y, x + 74, y + 20), radius=3, fill=ROW_BG, outline=BORDER)
+            draw.text((x + 5, y + 4), lbl, font=self.fonts.tiny, fill=MUTED)
+            vs = str(val)
+            vw = int(draw.textlength(vs, font=self.fonts.small))
+            draw.text((x + 70 - vw, y + 4), vs, font=self.fonts.small, fill=col)
 
     def _draw_devices(self, draw: ImageDraw.ImageDraw) -> None:
-        devs = self.filtered_devices()
         flt = self.filter_options[self.filter_idx]
-        # Filter bar
-        draw.rectangle((0, 19, W, 35), fill=(15, 20, 34))
-        draw.text((6, 21), f"筛选: {flt} ({len(devs)})", font=self.fonts.small, fill=ACCENT)
-        draw.text((W - 118, 22), "[S]筛选 [Enter]详情", font=self.fonts.tiny, fill=DIM)
-
+        devs = self.filtered_devices()
+        draw.text((6, 39), f"筛选[S]: {flt} ({len(devs)}台)", font=self.fonts.tiny, fill=SKY)
         if not devs:
-            draw.text((74, 82), "暂无设备，按 R 开始扫描", font=self.fonts.body, fill=MUTED)
+            draw.text((12, 78), "暂无设备，请切换到概览按 Enter 扫描", font=self.fonts.small, fill=MUTED)
             return
-
-        if self.dev_idx >= len(devs):
-            self.dev_idx = len(devs) - 1
-        visible = 5
+        self.dev_idx = max(0, min(self.dev_idx, len(devs) - 1))
+        visible = 4
         if self.dev_idx < self.dev_scroll:
             self.dev_scroll = self.dev_idx
         elif self.dev_idx >= self.dev_scroll + visible:
             self.dev_scroll = self.dev_idx - visible + 1
 
-        y = 38
         for i in range(self.dev_scroll, min(len(devs), self.dev_scroll + visible)):
             d = devs[i]
+            y = 52 + (i - self.dev_scroll) * 25
             sel = i == self.dev_idx
             is_new = bool(d.get("is_new"))
-            bg = ROW_SEL if sel else (CRIMSON_BG if is_new else ROW_BG)
-            out = ACCENT if sel else (CRIMSON if is_new else BORDER)
-            draw.rounded_rectangle((5, y, W - 5, y + 20), radius=4, fill=bg, outline=out)
-
-            cat_s = CATEGORY_SHORT.get(d.get("category", "未知"), "未知")
-            cat_col = CAT_COLORS.get(d.get("category", "未知"), MUTED)
-            pw = pill(draw, 8, y + 3, cat_s, self.fonts.tiny, SLATE_BG, cat_col, px=4, h=13)
-            ip_x = 12 + pw
-            draw.text((ip_x, y + 4), d.get("ip", ""), font=self.fonts.small, fill=TEXT)
-
-            # Name / Vendor
-            label = d.get("note") or d.get("hostname") or d.get("vendor") or "-"
-            name_x = ip_x + 78
-            right_reserved = 64 if is_new else 40
-            draw.text((name_x, y + 4), trunc(draw, label, self.fonts.small, max(20, W - name_x - right_reserved)), font=self.fonts.small, fill=MUTED)
-
+            draw.rounded_rectangle(
+                (6, y, W - 6, y + 23),
+                radius=3,
+                fill=ROW_SEL if sel else (CRIMSON_BG if is_new else ROW_BG),
+                outline=ACCENT if sel else (CRIMSON if is_new else BORDER),
+            )
+            ip = d.get("ip", "")
+            short_cat = CATEGORY_SHORT.get(d.get("category", "未知"), "未知")
+            cw = pill(draw, 9, y + 5, short_cat, self.fonts.tiny, ACCENT_BG if sel else CARD_BG, ACCENT if sel else SKY, px=3, h=13)
+            draw.text((13 + cw, y + 2), ip, font=self.fonts.small, fill=TEXT)
+            label = d.get("note") or d.get("hostname") or d.get("vendor") or "未知设备"
+            draw.text((13 + cw, y + 12), trunc(draw, label, self.fonts.tiny, 180), font=self.fonts.tiny, fill=MUTED)
             if is_new:
-                pill(draw, W - 62, y + 3, "NEW", self.fonts.tiny, CRIMSON, TEXT, px=3, h=13)
-            rtt = d.get("rtt_ms")
-            rtt_s = f"{rtt:.0f}ms" if isinstance(rtt, (int, float)) else "-"
-            rw = draw.textlength(rtt_s, font=self.fonts.tiny)
-            draw.text((W - 8 - rw, y + 5), rtt_s, font=self.fonts.tiny, fill=GREEN if rtt is not None else DIM)
-            y += 22
+                pill(draw, W - 36, y + 5, "新", self.fonts.tiny, CRIMSON, TEXT, px=4, h=13)
+            elif d.get("rtt_ms") is not None:
+                rt = f"{d['rtt_ms']:.0f}ms"
+                rw = int(draw.textlength(rt, font=self.fonts.tiny))
+                draw.text((W - 10 - rw, y + 6), rt, font=self.fonts.tiny, fill=GREEN)
 
     def _draw_device_detail(self, draw: ImageDraw.ImageDraw) -> None:
         devs = self.filtered_devices()
-        if not devs:
-            self.detail_open = False
+        if not devs or self.dev_idx >= len(devs):
+            draw.text((12, 60), "设备不存在", font=self.fonts.body, fill=MUTED)
             return
-        d = devs[min(self.dev_idx, len(devs) - 1)]
-        draw.rounded_rectangle((6, 22, W - 6, 128), radius=5, fill=CARD_BG, outline=BORDER)
-
-        ip_s = d.get("ip", "")
-        draw.text((12, 26), ip_s, font=self.fonts.title, fill=ACCENT)
-        if d.get("is_new"):
-            pill(draw, 120, 26, "新增/陌生", self.fonts.tiny, CRIMSON, TEXT, px=4, h=13)
+        d = devs[self.dev_idx]
+        draw.rounded_rectangle((6, 23, W - 6, 148), radius=5, fill=CARD_BG, outline=BORDER)
+        ip = d.get("ip", "")
         cat = d.get("category", "未知")
-        pill(draw, W - 82, 26, CATEGORY_SHORT.get(cat, cat), self.fonts.tiny, SLATE_BG, CAT_COLORS.get(cat, TEXT), px=5, h=13)
-
-        mac = d.get("mac") or "未获取到MAC"
-        vendor = d.get("vendor") or "未知厂商"
-        hn = d.get("hostname") or "-"
-        note = f" [{d['note']}]" if d.get("note") else ""
-        reason = d.get("reason") or "-"
-        ports = ", ".join(str(p) for p in d.get("open_ports", [])) or "无"
-        svcs = "; ".join(d.get("services", [])) or "无mDNS/UPnP广播"
-        width = W - 24
-
-        mac_text = f"MAC: {mac}  ({vendor})"
-        reason_lines = wrap_detail(draw, f"依据: {reason}", self.fonts.small, width, 2)
-        separate_vendor = draw.textlength(mac_text, font=self.fonts.small) > width
-
-        lines: list[tuple[str, Any, Any]] = []
-        if separate_vendor:
-            lines.append((f"MAC: {mac}", self.fonts.small, TEXT))
-            lines.append((f"厂商: {vendor}", self.fonts.small, TEXT))
-        else:
-            lines.append((mac_text, self.fonts.small, TEXT))
-        lines.append((f"主机名: {hn}{note}", self.fonts.small, MUTED))
-        for line in reason_lines:
-            lines.append((line, self.fonts.small, SKY))
-        if len(lines) <= 3:
-            lines.append((f"端口: {ports}", self.fonts.small, GREEN))
-            lines.append((f"服务: {svcs}", self.fonts.tiny, DIM))
-            positions = [44, 60, 76, 92, 108]
-        elif len(lines) == 4 and not separate_vendor:
-            lines.append((f"端口: {ports}", self.fonts.small, GREEN))
-            lines.append((f"服务: {svcs}", self.fonts.tiny, DIM))
-            positions = [43, 57, 71, 85, 99, 113]
-        else:
-            lines.append((f"端口: {ports}   服务: {svcs}", self.fonts.tiny, GREEN))
-            if len(lines) == 5:
-                positions = [44, 60, 76, 92, 108]
-            else:
-                positions = [43, 57, 71, 85, 99, 113]
-        for (text, font, color), y in zip(lines, positions):
-            draw.text((12, y), trunc(draw, text, font, width), font=font, fill=color)
-
-        # Quick jump bar
-        draw.rounded_rectangle((6, 131, W - 6, 148), radius=4, fill=ROW_BG, outline=BORDER)
-        draw.text((12, 134), "[P]Ping   [O]端口扫描   [H]HTTP   [Esc]返回", font=self.fonts.small, fill=ACCENT)
-
-    def _draw_tool_menu(self, draw: ImageDraw.ImageDraw) -> None:
-        y = 21
-        for i, (num, title, desc) in enumerate(TOOL_MENU):
-            sel = i == self.tool_menu_idx
-            draw.rounded_rectangle((6, y, W - 6, y + 16), radius=3, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
-            pill(draw, 10, y + 2, num, self.fonts.tiny, ACCENT if sel else SLATE_BG, (10, 12, 18) if sel else ACCENT, px=5, h=12)
-            draw.text((32, y + 1), title, font=self.fonts.small, fill=TEXT)
-            draw.text((136, y + 2), trunc(draw, desc, self.fonts.tiny, W - 146), font=self.fonts.tiny, fill=MUTED)
-            y += 18
-
-    def _draw_active_tool(self, draw: ImageDraw.ImageDraw, t: int) -> None:
-        if t == 0:
-            self._draw_tool_ping(draw)
-        elif t == 1:
-            self._draw_tool_port(draw)
-        elif t == 2:
-            self._draw_tool_tcp(draw)
-        elif t == 3:
-            self._draw_tool_http(draw)
-        elif t == 4:
-            self._draw_tool_dns(draw)
-        elif t == 5:
-            self._draw_tool_trace(draw)
-        elif t == 6:
-            self._draw_wifi(draw)
-
-    def _draw_tool_ping(self, draw: ImageDraw.ImageDraw) -> None:
-        st = self.ping_sess.stats() if self.ping_sess else {
-            "running": False, "sent": 0, "received": 0, "loss_pct": 0.0,
-            "min_ms": 0.0, "avg_ms": 0.0, "max_ms": 0.0, "jitter_ms": 0.0, "rtts": [], "lines": []
-        }
-        draw.text((6, 22), trunc(draw, f"Ping: {self.ping_target}", self.fonts.body, 170), font=self.fonts.body, fill=ACCENT)
-        pill(draw, 180, 22, self.ping_mode.upper(), self.fonts.tiny, SKY_BG, SKY, px=4, h=13)
-        pill(draw, 222, 22, "运行中" if st["running"] else "已停止", self.fonts.tiny, GREEN_BG if st["running"] else SLATE_BG, GREEN if st["running"] else MUTED, px=4, h=13)
-        draw.text((274, 23), "[E]改", font=self.fonts.tiny, fill=DIM)
-
-        draw.text((6, 39), f"发:{st['sent']} 收:{st['received']} 丢包:{st['loss_pct']}%  抖动:{st['jitter_ms']}ms", font=self.fonts.small, fill=TEXT)
-        draw.text((6, 53), f"最小 {st['min_ms']}  均值 {st['avg_ms']}  最大 {st['max_ms']} ms", font=self.fonts.small, fill=MUTED)
-
-        # Sparkline box
-        gx0, gy0, gx1, gy1 = 6, 70, W - 6, 126
-        draw.rounded_rectangle((gx0, gy0, gx1, gy1), radius=4, fill=CARD_BG, outline=BORDER)
-        rtts = st.get("rtts", [])[-34:]
-        valid = [v for v in rtts if v is not None]
-        if rtts:
-            ymax = max(10.0, max(valid) * 1.2) if valid else 100.0
-            step = (gx1 - gx0 - 12) / max(1, len(rtts) - 1) if len(rtts) > 1 else 0
-            pts: list[tuple[float, float]] = []
-            for idx, val in enumerate(rtts):
-                px = gx0 + 6 + idx * step
-                if val is None:
-                    draw.line((px, gy0 + 4, px, gy1 - 4), fill=CRIMSON, width=2)
-                else:
-                    py = gy1 - 5 - (val / ymax) * (gy1 - gy0 - 12)
-                    pts.append((px, py))
-                    draw.ellipse((px - 1.5, py - 1.5, px + 1.5, py + 1.5), fill=ACCENT)
-            if len(pts) >= 2:
-                draw.line(pts, fill=ACCENT, width=2)
-            draw.text((gx1 - 48, gy0 + 2), f"{ymax:.0f}ms", font=self.fonts.tiny, fill=DIM)
-        else:
-            draw.text((88, 92), "按 Enter 开始持续 Ping", font=self.fonts.small, fill=DIM)
-
-        last_line = st["lines"][-1] if st.get("lines") else "[Enter]开始/停 [M]切TCP [E]改目标 [Esc]返回"
-        draw.text((6, 132), trunc(draw, last_line, self.fonts.small, W - 12), font=self.fonts.small, fill=SKY)
-
-    def _draw_tool_port(self, draw: ImageDraw.ImageDraw) -> None:
-        draw.text((6, 22), trunc(draw, f"端口: {self.port_host}", self.fonts.body, 155), font=self.fonts.body, fill=ACCENT)
-        pill(draw, 166, 22, self.port_spec[:10], self.fonts.tiny, SKY_BG, SKY, px=4, h=13)
-        draw.text((236, 23), "[M]预设 [E]IP", font=self.fonts.tiny, fill=DIM)
-
-        if self.port_running:
-            draw.text((92, 78), "端口扫描中，请稍候...", font=self.fonts.body, fill=ACCENT)
-            return
-        res = self.port_result
-        if not res:
-            draw.text((54, 72), "按 Enter 开始扫描 · [S]自定义端口", font=self.fonts.small, fill=MUTED)
-            return
-        if res.get("error"):
-            draw.text((12, 72), trunc(draw, res["error"], self.fonts.small, W - 24), font=self.fonts.small, fill=CRIMSON)
-            return
-
-        draw.text((6, 39), f"开放:{res['open_count']}  关闭:{res['closed_count']}  无响应:{res['timeout_count']}", font=self.fonts.small, fill=GREEN)
-        rows = res.get("results", [])
-        # Show open ports first on small screen
-        rows_sorted = sorted(rows, key=lambda r: (0 if r["state"] == "开放" else (1 if r["state"] == "关闭" else 2), r["port"]))
-        self.port_scroll = min(self.port_scroll, max(0, len(rows_sorted) - 5))
-        y = 56
-        for r in rows_sorted[self.port_scroll : self.port_scroll + 5]:
-            col = GREEN if r["state"] == "开放" else (MUTED if r["state"] == "关闭" else DIM)
-            line = f"{r['port']:<5} {r['state']} {r['service']} {r['banner']}".strip()
-            draw.text((8, y), trunc(draw, line, self.fonts.small, W - 16), font=self.fonts.small, fill=col)
-            y += 17
-
-    def _draw_tool_tcp(self, draw: ImageDraw.ImageDraw) -> None:
-        modes = ["TCP客户端", "TCP监听", "UDP收发"]
-        st = self.tcp_mgr.status()
-        pill(draw, 6, 22, modes[self.tcp_submode], self.fonts.tiny, ACCENT_BG, ACCENT, px=5, h=13)
-        draw.text((76, 22), trunc(draw, f"{self.tcp_host}:{self.tcp_port}", self.fonts.small, 145), font=self.fonts.small, fill=TEXT)
-        pill(draw, 228, 22, "HEX" if self.tcp_hex else "TXT", self.fonts.tiny, SLATE_BG, SKY, px=4, h=13)
-        draw.text((264, 23), "[M]模式", font=self.fonts.tiny, fill=DIM)
-
-        state_s = f"已连:{st['tcp_peer']}" if st["tcp_connected"] else (f"监听:{st['tcp_server_port']}({len(st['tcp_server_peers'])})" if st["tcp_server_port"] else "未连接")
-        draw.text((6, 38), trunc(draw, f"状态: {state_s}  发: {self.tcp_payload}", self.fonts.tiny, W - 12), font=self.fonts.tiny, fill=MUTED)
-
-        draw.rounded_rectangle((6, 52, W - 6, 130), radius=4, fill=CARD_BG, outline=BORDER)
-        logs = st.get("logs", [])[-4:]
-        if not logs:
-            draw.text((14, 82), "[Enter]连接/发送  [E]改地址  [S]改数据", font=self.fonts.small, fill=DIM)
-        else:
-            y = 56
-            for lg in logs:
-                col = GREEN if lg["dir"] == "RX" else (SKY if lg["dir"] == "TX" else (CRIMSON if lg["dir"] == "ERR" else MUTED))
-                txt = lg["hex"] if (self.tcp_hex and lg["hex"]) else lg["text"]
-                draw.text((10, y), trunc(draw, f"[{lg['dir']}] {txt}", self.fonts.small, W - 20), font=self.fonts.small, fill=col)
-                y += 18
-        draw.text((6, 134), "[Enter]执行 [E]地址 [S]内容 [H]HEX [D]断开", font=self.fonts.tiny, fill=DIM)
-
-    def _draw_tool_http(self, draw: ImageDraw.ImageDraw) -> None:
-        m = self.http_methods[self.http_method_idx]
-        pill(draw, 6, 22, m, self.fonts.tiny, ACCENT_BG, ACCENT, px=5, h=13)
-        draw.text((46, 22), trunc(draw, self.http_url, self.fonts.small, 210), font=self.fonts.small, fill=TEXT)
-        draw.text((262, 23), "[E]改", font=self.fonts.tiny, fill=DIM)
-
-        if self.http_running:
-            draw.text((100, 78), "HTTP 请求中...", font=self.fonts.body, fill=ACCENT)
-            return
-        res = self.http_result
-        if not res:
-            draw.text((24, 72), "[Enter]发送 [M]方法 [S]收藏 [E]改URL", font=self.fonts.small, fill=MUTED)
-            return
-        if not res.get("ok"):
-            draw.text((10, 56), trunc(draw, res.get("error", "请求失败"), self.fonts.small, W - 20), font=self.fonts.small, fill=CRIMSON)
-            return
-
-        t = res.get("timings", {})
-        st_col = GREEN if 200 <= res["status"] < 300 else (AMBER if res["status"] < 400 else CRIMSON)
-        draw.text((6, 38), f"HTTP {res['status']} {res['reason']} ({res['body_bytes']}B)", font=self.fonts.small, fill=st_col)
-        draw.text((6, 52), f"DNS {t.get('dns_ms',0)} | 连 {t.get('connect_ms',0)} | TLS {t.get('tls_ms',0)} | 首 {t.get('ttfb_ms',0)} | 总 {t.get('total_ms',0)}ms", font=self.fonts.tiny, fill=SKY)
-
-        y = 66
-        cert = res.get("cert") or {}
-        if cert.get("issuer"):
-            draw.text((6, y), trunc(draw, f"证书: {cert['issuer']} (剩{cert.get('days_left','?')}天)", self.fonts.tiny, W - 12), font=self.fonts.tiny, fill=AMBER)
+        draw.text((12, 27), ip, font=self.fonts.title, fill=ACCENT)
+        cw = pill(draw, 118, 28, cat, self.fonts.tiny, ACCENT_BG, ACCENT, px=4, h=13)
+        if d.get("is_new"):
+            pill(draw, 122 + cw, 28, "新设备", self.fonts.tiny, CRIMSON_BG, CRIMSON, px=4, h=13)
+        ports = ",".join(str(p) for p in (d.get("open_ports") or [])[:8]) or "无"
+        y = 44
+        draw.text((12, y), trunc(draw, f"厂商: {d.get('vendor') or '未知'}", self.fonts.small, W - 24), font=self.fonts.small, fill=TEXT)
+        y += 13
+        draw.text((12, y), trunc(draw, f"MAC: {d.get('mac') or '-'}  名: {d.get('hostname') or '-'}", self.fonts.small, W - 24), font=self.fonts.small, fill=TEXT)
+        y += 13
+        if d.get("note"):
+            draw.text((12, y), trunc(draw, f"备注: {d.get('note')}", self.fonts.small, W - 24), font=self.fonts.small, fill=SKY)
+            y += 13
+        reason_txt = f"依据: {d.get('reason') or '-'}"
+        if draw.textlength(reason_txt, font=self.fonts.small) <= W - 24:
+            draw.text((12, y), reason_txt, font=self.fonts.small, fill=MUTED)
             y += 14
-
-        lines = (res.get("body_preview") or "").splitlines() or ["(空响应体)"]
-        self.http_scroll = min(self.http_scroll, max(0, len(lines) - 4))
-        draw.rounded_rectangle((6, y, W - 6, 146), radius=4, fill=CARD_BG, outline=BORDER)
-        ly = y + 3
-        for ln in lines[self.http_scroll : self.http_scroll + 4]:
-            if ly + 12 > 145:
-                break
-            draw.text((10, ly), trunc(draw, ln, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=MUTED)
-            ly += 14
-
-    def _draw_tool_dns(self, draw: ImageDraw.ImageDraw) -> None:
-        qt = self.dns_type_list[self.dns_type_idx]
-        r_lbl, r_ip = DNS_RESOLVERS[self.dns_res_idx]
-        pill(draw, 6, 22, qt, self.fonts.tiny, ACCENT_BG, ACCENT, px=5, h=13)
-        draw.text((48, 22), trunc(draw, self.dns_name, self.fonts.small, 160), font=self.fonts.small, fill=TEXT)
-        draw.text((212, 23), trunc(draw, f"@{r_ip or r_lbl}", self.fonts.tiny, 100), font=self.fonts.tiny, fill=SKY)
-
-        if self.dns_running:
-            draw.text((104, 78), "DNS 查询中...", font=self.fonts.body, fill=ACCENT)
-            return
-        res = self.dns_result
-        if not res:
-            draw.text((20, 74), "[Enter]查询 [M]记录类型 [S]DNS源 [E]域名", font=self.fonts.small, fill=MUTED)
-            return
-        if res.get("error"):
-            draw.text((10, 58), trunc(draw, res["error"], self.fonts.small, W - 20), font=self.fonts.small, fill=CRIMSON)
-            return
-
-        draw.text((6, 39), f"{res['rcode']} · {res['resolver']} · {res['rtt_ms']}ms", font=self.fonts.tiny, fill=GREEN)
-        recs = res.get("records", [])
-        if not recs:
-            draw.text((10, 62), "无匹配记录", font=self.fonts.small, fill=MUTED)
-            return
-        self.dns_scroll = min(self.dns_scroll, max(0, len(recs) - 5))
-        y = 54
-        for r in recs[self.dns_scroll : self.dns_scroll + 5]:
-            draw.text((8, y), trunc(draw, f"{r['type']} ({r['ttl']}s) {r['value']}", self.fonts.small, W - 16), font=self.fonts.small, fill=TEXT)
-            y += 17
-
-    def _draw_tool_trace(self, draw: ImageDraw.ImageDraw) -> None:
-        draw.text((6, 22), trunc(draw, f"路由追踪: {self.trace_target}", self.fonts.body, 220), font=self.fonts.body, fill=ACCENT)
-        draw.text((232, 23), "[E]目标 [Enter]", font=self.fonts.tiny, fill=DIM)
-
-        if self.trace_running:
-            draw.text((76, 78), "逐跳追踪中，请稍候...", font=self.fonts.body, fill=ACCENT)
-            return
-        res = self.trace_result
-        if not res:
-            draw.text((54, 74), "按 Enter 开始无root路由追踪", font=self.fonts.small, fill=MUTED)
-            return
-        if not res.get("ok"):
-            draw.text((10, 58), trunc(draw, res.get("error", "追踪失败"), self.fonts.small, W - 20), font=self.fonts.small, fill=CRIMSON)
-            return
-
-        draw.text((6, 39), f"目标 {res.get('target_ip','')} · 方式 {res.get('method','')}", font=self.fonts.tiny, fill=SKY)
-        hops = res.get("hops", [])
-        self.trace_scroll = min(self.trace_scroll, max(0, len(hops) - 5))
-        y = 54
-        for h in hops[self.trace_scroll : self.trace_scroll + 5]:
-            rtt_s = f"{h['rtt_ms']}ms" if h.get("rtt_ms") is not None else "*"
-            col = TEXT if h["ip"] != "*" else DIM
-            draw.text((8, y), f"{h['hop']:>2}  {h['ip']:<16} {rtt_s}", font=self.fonts.small, fill=col)
-            y += 17
+        else:
+            lo, hi = 1, len(reason_txt)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if draw.textlength(reason_txt[:mid], font=self.fonts.small) <= W - 24:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            draw.text((12, y), reason_txt[:lo], font=self.fonts.small, fill=MUTED)
+            y += 13
+            draw.text((12, y), trunc(draw, reason_txt[lo:].lstrip(), self.fonts.small, W - 24), font=self.fonts.small, fill=MUTED)
+            y += 14
+        draw.text((12, y), trunc(draw, f"开放端口: {ports}", self.fonts.small, W - 24), font=self.fonts.small, fill=MUTED)
+        y += 14
+        draw.text((12, y), trunc(draw, f"发现服务: {', '.join((d.get('services') or [])[:2]) or '无'}", self.fonts.small, W - 24), font=self.fonts.small, fill=MUTED)
+        draw.text((12, 134), "快捷键: [P]Ping  [O]端口  [H]HTTP  [M]Modbus  [N]备注", font=self.fonts.tiny, fill=SKY)
 
     def _draw_records(self, draw: ImageDraw.ImageDraw) -> None:
         diff = self.store.diff_latest_vs_previous()
-        draw.rounded_rectangle((6, 22, W - 6, 60), radius=5, fill=CARD_BG, outline=BORDER)
+        draw.rounded_rectangle((6, 40, W - 6, 76), radius=4, fill=CARD_BG, outline=BORDER)
         if diff["has_prev"]:
             add_n = len(diff["added"])
             off_n = len(diff["offline"])
-            draw.text((12, 25), f"对比上次: 新增 +{add_n}  离线 -{off_n}  稳定 {diff['unchanged']}", font=self.fonts.small, fill=TEXT)
+            draw.text((12, 43), f"对比上次: 新增 +{add_n}  离线 -{off_n}  稳定 {diff['unchanged']}", font=self.fonts.small, fill=TEXT)
             summary = ""
             if diff["added"]:
                 summary += "新:" + ",".join(d["ip"] for d in diff["added"][:2]) + " "
             if diff["offline"]:
                 summary += "离:" + ",".join(d["ip"] for d in diff["offline"][:2])
-            draw.text((12, 42), trunc(draw, summary or "无新增或离线变化", self.fonts.tiny, W - 24), font=self.fonts.tiny, fill=CRIMSON if add_n else GREEN)
+            draw.text((12, 59), trunc(draw, summary or "无新增或离线变化", self.fonts.tiny, W - 24), font=self.fonts.tiny, fill=CRIMSON if add_n else GREEN)
         else:
-            draw.text((12, 28), "尚无历史对比（完成2次扫描后自动对比）", font=self.fonts.small, fill=MUTED)
-            draw.text((12, 44), f"当前已保存记录: {len(self.store.scans)} 条", font=self.fonts.tiny, fill=DIM)
+            draw.text((12, 44), "完成2次扫描后自动对比设备变化", font=self.fonts.small, fill=MUTED)
+            draw.text((12, 60), f"当前已保存记录: {len(self.store.scans)} 条", font=self.fonts.tiny, fill=DIM)
 
-        # History list
         scans_rev = list(reversed(self.store.scans))
-        y = 65
+        y = 81
         if not scans_rev:
-            draw.text((86, 88), "暂无扫描历史记录", font=self.fonts.small, fill=DIM)
+            draw.text((12, 94), "暂无历史扫描记录", font=self.fonts.small, fill=MUTED)
         else:
+            self.rec_idx = max(0, min(self.rec_idx, len(scans_rev) - 1))
             for i, sc in enumerate(scans_rev[:3]):
                 sel = i == self.rec_idx
-                draw.rounded_rectangle((6, y, W - 6, y + 19), radius=4, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
-                ts = sc.get("timestamp", "")[5:16]
-                line = f"{ts}  {sc.get('iface','')}  {sc.get('count',0)}台 (+{sc.get('new_count',0)})"
-                draw.text((12, y + 3), trunc(draw, line, self.fonts.small, W - 24), font=self.fonts.small, fill=TEXT)
-                y += 21
+                draw.rounded_rectangle((6, y, W - 6, y + 20), radius=3, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
+                ts = sc.get("timestamp", "")[5:]
+                txt = f"{ts}  {sc.get('iface', '')}  {sc.get('count', 0)}台 (+{sc.get('new_count', 0)})"
+                draw.text((11, y + 4), trunc(draw, txt, self.fonts.small, W - 22), font=self.fonts.small, fill=TEXT)
+                y += 23
 
-        draw.rounded_rectangle((6, 130, W - 6, 148), radius=4, fill=ROW_BG, outline=BORDER)
-        draw.text((12, 133), "[E]导出JSON  [S]导出CSV  [Enter]加载历史", font=self.fonts.small, fill=ACCENT)
+    # ------------------------------------------------------------------
+    # Classic Network Tools (dedicated full-screen layouts, y=22..151)
+    # ------------------------------------------------------------------
+    def _draw_tool_ping(self, draw: ImageDraw.ImageDraw) -> None:
+        mode_s = f"TCP:{self.ping_tcp_port}" if self.ping_mode == "tcp" else "ICMP"
+        draw.rounded_rectangle((6, 22, W - 6, 39), radius=3, fill=CARD_BG, outline=BORDER)
+        draw.text((10, 25), trunc(draw, f"目标[T]: {self.ping_target}", self.fonts.small, 210), font=self.fonts.small, fill=TEXT)
+        pill(draw, W - 62, 24, mode_s, self.fonts.tiny, ACCENT_BG, ACCENT, px=4, h=12)
+
+        if not self.ping_sess:
+            draw.text((12, 74), "按 [Enter] 开始连续 Ping   [T] 修改目标", font=self.fonts.small, fill=MUTED)
+            return
+        st = self.ping_sess.stats()
+        st_col = GREEN if st["running"] else AMBER
+        draw.text((8, 44), f"发:{st['sent']} 收:{st['received']} 丢包:{st['loss_pct']}%  {'运行中' if st['running'] else '已停止'}", font=self.fonts.small, fill=st_col)
+        if st["avg_ms"] is not None:
+            draw.text((8, 59), f"最小:{st['min_ms']}  平均:{st['avg_ms']}  最大:{st['max_ms']}  抖动:{st['jitter_ms']} ms", font=self.fonts.tiny, fill=SKY)
+
+        # Sparkline chart (y=75..133)
+        x0, y0, x1, y1 = 6, 75, W - 6, 134
+        draw.rounded_rectangle((x0, y0, x1, y1), radius=4, fill=CARD_BG, outline=BORDER)
+        rtts = st["rtts"][-42:]
+        valid = [r for r in rtts if r is not None]
+        if valid:
+            rmax = max(max(valid), 10.0)
+            bar_w = max(3, (x1 - x0 - 10) // max(len(rtts), 1))
+            for i, r in enumerate(rtts):
+                bx = x0 + 5 + i * bar_w
+                if r is None:
+                    draw.rectangle((bx, y1 - 8, bx + bar_w - 2, y1 - 3), fill=CRIMSON)
+                else:
+                    bh = max(3, int((r / rmax) * (y1 - y0 - 12)))
+                    col = GREEN if r < 30 else (AMBER if r < 100 else CRIMSON)
+                    draw.rectangle((bx, y1 - 3 - bh, bx + bar_w - 2, y1 - 3), fill=col)
+        if st["lines"]:
+            draw.text((8, 138), trunc(draw, st["lines"][-1], self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=MUTED)
+
+    def _draw_tool_port(self, draw: ImageDraw.ImageDraw) -> None:
+        draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
+        draw.text((10, 25), trunc(draw, f"目标[T]: {self.port_host}   范围[M/P]: {self.port_spec}", self.fonts.small, W - 20), font=self.fonts.small, fill=TEXT)
+        if self.port_running:
+            draw.text((12, 74), "正在并发探测端口...", font=self.fonts.body, fill=ACCENT)
+            return
+        if not self.port_result:
+            draw.text((12, 74), "按 [Enter] 开始扫描   [M] 切预设   [P] 自定义", font=self.fonts.small, fill=MUTED)
+            return
+        res = self.port_result
+        if not res.get("ok"):
+            draw.text((12, 64), trunc(draw, res.get("error", "扫描失败"), self.fonts.small, W - 24), font=self.fonts.small, fill=CRIMSON)
+            return
+        open_list = res.get("open", [])
+        draw.text((8, 44), f"开放 {len(open_list)}/{res.get('total', 0)} 个端口  耗时 {res.get('elapsed_ms', 0)} ms", font=self.fonts.small, fill=GREEN if open_list else AMBER)
+        self.port_scroll = min(self.port_scroll, max(0, len(open_list) - 5))
+        y = 60
+        for item in open_list[self.port_scroll:self.port_scroll + 5]:
+            banner = f" {item['banner'][:18]}" if item.get("banner") else ""
+            line = f"{item['port']:>5}  {item['service']:<10} {item['rtt_ms']}ms{banner}"
+            draw.text((8, y), trunc(draw, line, self.fonts.small, W - 16), font=self.fonts.small, fill=TEXT)
+            y += 17
+
+    def _draw_tool_tcp(self, draw: ImageDraw.ImageDraw) -> None:
+        modes = ["TCP客户端", "TCP监听", "UDP收发"]
+        st = self.tcp_mgr.status()
+        draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
+        draw.text((10, 25), f"模式[M]: {modes[self.tcp_submode]}  {self.tcp_host}:{self.tcp_port}", font=self.fonts.small, fill=SKY)
+        conn_s = "在线" if (st["client_connected"] or st["server_listening"] or st["udp_listening"]) else "未连"
+        pill(draw, W - 40, 24, conn_s, self.fonts.tiny, GREEN_BG if conn_s == "在线" else ROW_BG, GREEN if conn_s == "在线" else MUTED, px=4, h=12)
+
+        draw.rounded_rectangle((6, 44, W - 6, 131), radius=4, fill=ROW_BG, outline=BORDER)
+        logs = st.get("logs", [])[-5:]
+        if not logs:
+            draw.text((12, 76), "按 [Enter] 连接/监听   [S] 发送   [E] 编辑", font=self.fonts.small, fill=MUTED)
+        else:
+            for i, line in enumerate(logs):
+                col = SKY if "TX" in line else (GREEN if "RX" in line else MUTED)
+                draw.text((10, 48 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=col)
+        draw.rounded_rectangle((6, 135, W - 6, 150), radius=3, fill=CARD_BG, outline=BORDER)
+        draw.text((10, 137), trunc(draw, f"发送({'HEX' if self.tcp_hex else 'TXT'}): {self.tcp_payload}", self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=TEXT)
+
+    def _draw_tool_http(self, draw: ImageDraw.ImageDraw) -> None:
+        m = self.http_methods[self.http_method_idx]
+        draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
+        mw = pill(draw, 9, 25, m, self.fonts.tiny, ACCENT_BG, ACCENT, px=4, h=12)
+        draw.text((14 + mw, 25), trunc(draw, self.http_url, self.fonts.small, W - 26 - mw), font=self.fonts.small, fill=TEXT)
+        if self.http_running:
+            draw.text((12, 74), "正在发送 HTTP 请求...", font=self.fonts.body, fill=ACCENT)
+            return
+        if not self.http_result:
+            draw.text((12, 74), "按 [Enter] 发送   [T] 网址   [S] 收藏夹", font=self.fonts.small, fill=MUTED)
+            return
+        res = self.http_result
+        if not res.get("ok"):
+            draw.text((12, 60), trunc(draw, res.get("error", "请求失败"), self.fonts.small, W - 24), font=self.fonts.small, fill=CRIMSON)
+            return
+        code = res.get("status", 0)
+        ccol = GREEN if 200 <= code < 300 else (AMBER if 300 <= code < 400 else CRIMSON)
+        tm = res.get("timings", {})
+        draw.text((8, 44), f"状态 {code} {res.get('reason', '')}  {res.get('body_bytes', 0)}B  总耗时 {tm.get('total_ms', 0)}ms", font=self.fonts.small, fill=ccol)
+        draw.text((8, 59), f"DNS:{tm.get('dns_ms', 0)} TCP:{tm.get('connect_ms', 0)} TLS:{tm.get('tls_ms', 0)} TTFB:{tm.get('ttfb_ms', 0)}ms", font=self.fonts.tiny, fill=SKY)
+        cert = res.get("cert")
+        y_box = 74
+        if cert:
+            draw.text((8, 72), trunc(draw, f"证书: {cert.get('issuer', '')} (剩{cert.get('days_left', '?')}天)", self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=GREEN)
+            y_box = 86
+        draw.rounded_rectangle((6, y_box, W - 6, 150), radius=4, fill=ROW_BG, outline=BORDER)
+        lines = (res.get("body_preview") or "").splitlines()
+        max_l = 4 if y_box < 80 else 3
+        self.http_scroll = min(self.http_scroll, max(0, len(lines) - max_l))
+        for i, line in enumerate(lines[self.http_scroll:self.http_scroll + max_l]):
+            draw.text((10, y_box + 4 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=TEXT)
+
+    def _draw_tool_dns(self, draw: ImageDraw.ImageDraw) -> None:
+        qtype = self.dns_type_list[self.dns_type_idx]
+        rname, _ = DNS_RESOLVERS[self.dns_res_idx]
+        draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
+        draw.text((10, 25), trunc(draw, f"{self.dns_name}  [{qtype}]  {rname}", self.fonts.small, W - 20), font=self.fonts.small, fill=TEXT)
+        if self.dns_running:
+            draw.text((12, 74), "正在解析 DNS...", font=self.fonts.body, fill=ACCENT)
+            return
+        if not self.dns_result:
+            draw.text((12, 74), "按 [Enter] 查询   [T] 域名   [M] 类型   [S] DNS", font=self.fonts.small, fill=MUTED)
+            return
+        res = self.dns_result
+        if not res.get("ok"):
+            draw.text((12, 62), trunc(draw, res.get("error", "查询失败"), self.fonts.small, W - 24), font=self.fonts.small, fill=CRIMSON)
+            return
+        draw.text((8, 44), f"服务器 {res.get('resolver', '')}  耗时 {res.get('rtt_ms', 0)}ms  共{len(res.get('answers', []))}条", font=self.fonts.tiny, fill=GREEN)
+        ans = res.get("answers", [])
+        self.dns_scroll = min(self.dns_scroll, max(0, len(ans) - 5))
+        for i, a in enumerate(ans[self.dns_scroll:self.dns_scroll + 5]):
+            draw.text((8, 59 + i * 17), trunc(draw, f"{a.get('type', '')}  {a.get('value', '')} (TTL {a.get('ttl', '')})", self.fonts.small, W - 16), font=self.fonts.small, fill=TEXT)
+
+    def _draw_tool_trace(self, draw: ImageDraw.ImageDraw) -> None:
+        draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
+        draw.text((10, 25), trunc(draw, f"目标[T]: {self.trace_target}", self.fonts.small, W - 20), font=self.fonts.small, fill=TEXT)
+        if self.trace_running:
+            draw.text((12, 74), "正在追踪路由（约需数秒）...", font=self.fonts.body, fill=ACCENT)
+            return
+        if not self.trace_result:
+            draw.text((12, 74), "按 [Enter] 开始非root路由追踪", font=self.fonts.small, fill=MUTED)
+            return
+        res = self.trace_result
+        if not res.get("ok"):
+            draw.text((12, 62), trunc(draw, res.get("error", "追踪失败"), self.fonts.small, W - 24), font=self.fonts.small, fill=CRIMSON)
+            return
+        draw.text((8, 44), f"目标 {res.get('target_ip', '')} · 方式 {res.get('method', '')}", font=self.fonts.tiny, fill=SKY)
+        hops = res.get("hops", [])
+        self.trace_scroll = min(self.trace_scroll, max(0, len(hops) - 5))
+        for i, h in enumerate(hops[self.trace_scroll:self.trace_scroll + 5]):
+            rtt_s = f"{h['rtt_ms']}ms" if h.get("rtt_ms") is not None else "*"
+            col = TEXT if h["ip"] != "*" else DIM
+            draw.text((8, 59 + i * 17), f"{h['hop']:>2}  {h['ip']:<16} {rtt_s}", font=self.fonts.small, fill=col)
 
     def _draw_editor_modal(self, draw: ImageDraw.ImageDraw) -> None:
-        draw.rounded_rectangle((14, 38, W - 14, 132), radius=6, fill=(16, 22, 38), outline=ACCENT, width=2)
-        draw.text((22, 45), self.edit_label, font=self.fonts.small, fill=ACCENT)
-        draw.rounded_rectangle((22, 64, W - 22, 92), radius=4, fill=(8, 12, 20), outline=BORDER)
+        draw.rounded_rectangle((14, 34, W - 14, 134), radius=6, fill=(16, 22, 38), outline=ACCENT, width=2)
+        draw.text((22, 41), trunc(draw, self.edit_label, self.fonts.small, W - 44), font=self.fonts.small, fill=ACCENT)
+        draw.rounded_rectangle((22, 60, W - 22, 88), radius=4, fill=(8, 12, 20), outline=BORDER)
         shown = self.edit_buf[: self.edit_cursor] + "|" + self.edit_buf[self.edit_cursor :]
         if draw.textlength(shown, font=self.fonts.body) > W - 56:
             shown = "…" + shown[-28:]
-        draw.text((28, 71), shown, font=self.fonts.body, fill=TEXT)
-        draw.text((22, 100), "↑/↓ 选历史   Enter 确认   Esc 取消", font=self.fonts.tiny, fill=MUTED)
-        draw.text((22, 114), "长网址推荐用手机打开网页端输入", font=self.fonts.tiny, fill=DIM)
+        draw.text((28, 67), shown, font=self.fonts.body, fill=TEXT)
+        draw.text((22, 97), "↑/↓ 选历史   Enter 确认   Esc 取消", font=self.fonts.tiny, fill=MUTED)
+        draw.text((22, 113), "复杂点位表/长网址可用手机网页端 :8089 编辑", font=self.fonts.tiny, fill=DIM)
 
     def _draw_toast(self, draw: ImageDraw.ImageDraw, msg: str) -> None:
         tw = min(W - 24, int(draw.textlength(msg, font=self.fonts.small)) + 16)
         x0 = (W - tw) // 2
-        draw.rounded_rectangle((x0, 126, x0 + tw, 146), radius=5, fill=(28, 36, 56), outline=ACCENT)
-        draw.text((x0 + 8, 130), trunc(draw, msg, self.fonts.small, tw - 16), font=self.fonts.small, fill=TEXT)
+        draw.rounded_rectangle((x0, 128, x0 + tw, 148), radius=5, fill=(28, 36, 56), outline=ACCENT)
+        draw.text((x0 + 8, 132), trunc(draw, msg, self.fonts.small, tw - 16), font=self.fonts.small, fill=TEXT)
 
     # ------------------------------------------------------------------
     # Sample data for headless screenshot previews
@@ -1225,24 +1385,21 @@ class NetSwordUI(WifiUIMixin):
             {"iface": "eth0", "kind": "ethernet", "label": "有线", "ip": "192.168.1.88", "prefix": 24, "subnet": "192.168.1.0/24", "gateway": "192.168.1.1", "dns": ["223.5.5.5"]},
             {"iface": "wlan0", "kind": "wifi", "label": "无线", "ip": "192.168.1.105", "prefix": 24, "subnet": "192.168.1.0/24", "gateway": "192.168.1.1", "dns": ["223.5.5.5"]},
         ]
-        self.scan_msg = "完成: 9台 (新增2)"
+        self.scan_msg = "完成: 6台 (新增2)"
+        self.scan_progress = 1.0
         self.devices = [
-            {"ip": "192.168.1.1", "mac": "50:c7:bf:12:34:56", "vendor": "TP-Link", "hostname": "OpenWrt-GW", "category": "路由器/网关", "reason": "本网段默认网关", "rtt_ms": 1.2, "open_ports": [53, 80, 443], "services": ["urn:schemas-upnp-org:device:InternetGatewayDevice"], "is_new": False, "note": "主路由"},
-            {"ip": "192.168.1.12", "mac": "3c:22:fb:08:4d:e2", "vendor": "Apple", "hostname": "MacBook-Pro", "category": "电脑", "reason": "主机名/桌面协议", "rtt_ms": 3.5, "open_ports": [22, 445, 548], "services": ["_smb._tcp.local", "_ssh._tcp.local"], "is_new": False, "note": ""},
-            {"ip": "192.168.1.25", "mac": "a4:83:e7:99:1a:02", "vendor": "Apple", "hostname": "iPhone-16", "category": "手机/平板", "reason": "iOS同步端口(62078)", "rtt_ms": 6.4, "open_ports": [62078], "services": ["_airplay._tcp.local"], "is_new": False, "note": ""},
-            {"ip": "192.168.1.40", "mac": "00:11:32:aa:bb:cc", "vendor": "Synology", "hostname": "DS923-NAS", "category": "NAS/服务器", "reason": "NAS特征(Synology)", "rtt_ms": 1.8, "open_ports": [22, 80, 445, 5000, 5001], "services": ["_smb._tcp.local"], "is_new": False, "note": ""},
-            {"ip": "192.168.1.66", "mac": "24:6f:28:11:22:33", "vendor": "Espressif", "hostname": "esp32-sensor", "category": "IoT", "reason": "IoT厂商(Espressif)", "rtt_ms": 8.1, "open_ports": [80, 1883], "services": ["_esphomelib._tcp.local"], "is_new": True, "note": ""},
-            {"ip": "192.168.1.72", "mac": "10:e1:77:44:55:66", "vendor": "Commscope", "hostname": "Bambu-P2S", "category": "IoT", "reason": "智能家居/ESP协议特征", "rtt_ms": 4.9, "open_ports": [80, 8883], "services": [], "is_new": False, "note": "3D打印机"},
-            {"ip": "192.168.1.80", "mac": "44:19:b6:77:88:99", "vendor": "Hikvision", "hostname": "IPC-Door", "category": "摄像头", "reason": "开放RTSP(554)", "rtt_ms": 2.4, "open_ports": [80, 554, 8000], "services": [], "is_new": False, "note": ""},
-            {"ip": "192.168.1.95", "mac": "00:1b:a9:33:22:11", "vendor": "Brother", "hostname": "HL-L2350", "category": "打印机", "reason": "打印端口/IPP服务", "rtt_ms": 5.2, "open_ports": [80, 631, 9100], "services": ["_ipp._tcp.local"], "is_new": False, "note": ""},
-            {"ip": "192.168.1.119", "mac": "da:a1:19:88:77:66", "vendor": "随机MAC（隐私地址）", "hostname": "", "category": "手机/平板", "reason": "随机隐私MAC(常见于手机/平板)", "rtt_ms": 11.3, "open_ports": [], "services": [], "is_new": True, "note": ""},
+            {"ip": "192.168.1.88", "mac": "aa:bb:cc:11:22:33", "vendor": "Cardputer Zero (本机)", "hostname": "cardputer-zero", "category": "本机", "reason": "当前设备本机接口", "rtt_ms": 0.2, "open_ports": [8089], "services": [], "is_new": False, "is_local": True, "note": ""},
+            {"ip": "192.168.1.1", "mac": "50:c7:bf:12:34:56", "vendor": "TP-Link", "hostname": "OpenWrt-GW", "category": "路由器/网关", "reason": "本网段默认网关", "rtt_ms": 1.2, "open_ports": [53, 80, 443], "services": ["InternetGatewayDevice"], "is_new": False, "note": "主路由"},
+            {"ip": "192.168.1.10", "mac": "00:1b:1b:44:55:66", "vendor": "Siemens", "hostname": "PLC-S7-1200", "category": "IoT", "reason": "开放工业端口(102/502)", "rtt_ms": 1.5, "open_ports": [102, 502], "services": [], "is_new": True, "note": "产线PLC"},
+            {"ip": "192.168.1.12", "mac": "3c:22:fb:08:4d:e2", "vendor": "Apple", "hostname": "MacBook-Pro", "category": "电脑", "reason": "主机名/桌面协议", "rtt_ms": 3.5, "open_ports": [22, 445], "services": ["_smb._tcp.local"], "is_new": False, "note": ""},
+            {"ip": "192.168.1.40", "mac": "00:11:32:aa:bb:cc", "vendor": "Synology", "hostname": "DS923-NAS", "category": "NAS/服务器", "reason": "NAS特征(Synology)", "rtt_ms": 1.8, "open_ports": [22, 80, 5000], "services": ["_smb._tcp.local"], "is_new": False, "note": ""},
+            {"ip": "192.168.1.66", "mac": "24:6f:28:11:22:33", "vendor": "Espressif", "hostname": "esp32-sensor", "category": "IoT", "reason": "IoT厂商(Espressif)", "rtt_ms": 8.1, "open_ports": [80, 1883], "services": [], "is_new": True, "note": ""},
         ]
-        # Populate sample scans for Records tab
         self.store.scans = [
-            {"timestamp": "2026-12-30 14:20:00", "iface": "eth0", "subnet": "192.168.1.0/24", "count": 8, "new_count": 0, "devices": self.devices[:-2] + [{"ip": "192.168.1.102", "mac": "88:c3:97:11:22:33", "vendor": "Xiaomi", "hostname": "Mi-Pad", "category": "手机/平板"}]},
-            {"timestamp": "2026-12-30 15:40:12", "iface": "eth0", "subnet": "192.168.1.0/24", "count": 9, "new_count": 2, "devices": self.devices},
+            {"timestamp": "2026-12-30 21:20:00", "iface": "eth0", "subnet": "192.168.1.0/24", "count": 5, "new_count": 0, "devices": self.devices[:-1]},
+            {"timestamp": "2026-12-30 22:30:12", "iface": "eth0", "subnet": "192.168.1.0/24", "count": 6, "new_count": 2, "devices": self.devices},
         ]
-        # Sample Ping session stats
+        # Ping sample
         self.ping_target = "192.168.1.1"
         self.ping_sess = PingSession("192.168.1.1", mode="icmp")
         self.ping_sess.running = True
@@ -1250,28 +1407,80 @@ class NetSwordUI(WifiUIMixin):
         self.ping_sess.received = 19
         self.ping_sess.rtts = [2.1, 2.4, 1.9, 3.2, 2.8, 2.3, 4.5, 2.2, None, 2.6, 2.1, 3.0, 2.5, 2.2, 1.8, 2.9, 2.4, 2.3, 2.7, 2.1]
         self.ping_sess.lines = ["#20 2.1 ms"]
-        # Sample HTTP result
+        # HTTP sample
         self.http_url = "https://httpbin.org/get"
         self.http_result = {
             "ok": True, "status": 200, "reason": "OK", "body_bytes": 318,
             "timings": {"dns_ms": 6.2, "connect_ms": 14.5, "tls_ms": 29.1, "ttfb_ms": 48.3, "total_ms": 98.1},
             "cert": {"issuer": "Amazon / DigiCert", "days_left": 142},
-            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.4"\n  }\n}',
+            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org"\n  }\n}',
         }
+        # Modbus sample
+        self.mb_host = "192.168.1.10"
+        self.mb_port = 502
+        self.mb_unit_id = 1
+        self.mb_polling = True
+        self.mb_points = [
+            {"name": "运行状态", "fc": 1, "address": 0, "dtype": "BOOL"},
+            {"name": "电机转速", "fc": 3, "address": 0, "dtype": "UINT16"},
+            {"name": "炉膛温度", "fc": 3, "address": 2, "dtype": "FLOAT32"},
+            {"name": "累计产量", "fc": 3, "address": 4, "dtype": "UINT32"},
+            {"name": "故障码", "fc": 4, "address": 10, "dtype": "INT16"},
+        ]
+        self.mb_pt_results = [
+            {"ok": True, "display": "ON", "raw": "1"},
+            {"ok": True, "display": "1480", "raw": "05C8"},
+            {"ok": True, "display": "68.5", "raw": "4289 0000"},
+            {"ok": True, "display": "12450", "raw": "0000 30A2"},
+            {"ok": True, "display": "0", "raw": "0000"},
+        ]
+        # S7 sample
+        self.s7_host = "192.168.1.10"
+        self.s7_model = "S7-1200/1500"
+        self.s7_rack = 0
+        self.s7_slot = 1
+        self.s7_polling = True
+        self.s7_points = [
+            {"name": "启动位", "address": "DB1.DBX0.0", "dtype": "BOOL"},
+            {"name": "设定频率", "address": "DB1.DBW2", "dtype": "INT"},
+            {"name": "实时温度", "address": "DB1.DBD4", "dtype": "REAL"},
+            {"name": "运行标志", "address": "MW10", "dtype": "WORD"},
+        ]
+        self.s7_pt_results = [
+            {"ok": True, "display": "TRUE", "raw": "01"},
+            {"ok": True, "display": "5000", "raw": "13 88"},
+            {"ok": True, "display": "42.35", "raw": "42 29 66 66"},
+            {"ok": True, "display": "257", "raw": "01 01"},
+        ]
+        # Serial sample
+        self.serial_port = "/dev/ttyUSB0"
+        self.serial_baud = 115200
+        self.serial_mgr._fd = -1  # preview indicator only
+        self.serial_mgr.rx_bytes = 128
+        self.serial_mgr.tx_bytes = 24
+        self.serial_mgr.logs = [
+            {"ts": "22:30:01", "dir": "TX", "ascii": "AT", "hex": "41 54 0D 0A", "len": 4},
+            {"ts": "22:30:01", "dir": "RX", "ascii": "OK", "hex": "4F 4B 0D 0A", "len": 4},
+            {"ts": "22:30:03", "dir": "TX", "ascii": "AT+GMR", "hex": "41 54 2B 47 4D 52 0D 0A", "len": 8},
+            {"ts": "22:30:03", "dir": "RX", "ascii": "ESP-IDF v5.2.1 ready", "hex": "45 53 50", "len": 20},
+            {"ts": "22:30:05", "dir": "RX", "ascii": "TEMP=26.4C HUM=51%", "hex": "54 45 4D 50", "len": 18},
+        ]
 
     def run(self) -> None:
         fb = Framebuffer("/dev/fb0")
-        kb = KeyboardInput()
+        kb = KeyboardInput(long_press_s=0.75)
         self.web_srv.start()
         try:
             while True:
-                fb.blit_pil(self.render())
-                ev = kb.read_event(timeout=0.18, text_mode=self.edit_active)
+                self._plc_tick()
+                fb.blit_pil(self.render(esc_progress=kb.esc_hold_progress()))
+                ev = kb.read_event(timeout=0.14, text_mode=self.edit_active)
                 if ev is None:
                     continue
                 kind, val = ev
                 if self.edit_active:
-                    self.handle_edit_event(kind, val)
+                    if not self.handle_edit_event(kind, val):
+                        break
                 else:
                     if kind == "KEY":
                         if not self.handle_key(val):
@@ -1280,6 +1489,7 @@ class NetSwordUI(WifiUIMixin):
             self._scan_cancel.set()
             if self.ping_sess and self.ping_sess.running:
                 self.ping_sess.stop()
+            self.serial_mgr.close()
             self.wifi.close()
             self.tcp_mgr.close_all()
             self.web_srv.stop()
@@ -1292,44 +1502,69 @@ def render_previews(out_dir: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
     ui = NetSwordUI(preview=True)
     ui.load_sample_data()
-
-    # 1. Overview
-    ui.tab = 0
-    ui.render().save(out / "01_overview.png")
-    # 2. Devices list
-    ui.tab = 1
-    ui.detail_open = False
-    ui.dev_idx = 4  # highlight NEW Espressif device
-    ui.render().save(out / "02_devices.png")
-    # 3. Device detail
-    ui.detail_open = True
-    ui.render().save(out / "03_device_detail.png")
-    # 4. Tools submenu
-    ui.detail_open = False
-    ui.tab = 2
-    ui.active_tool = None
-    ui.render().save(out / "04_tools_menu.png")
-    # 5. Ping sparkline
-    ui.active_tool = 0
-    ui.render().save(out / "05_tool_ping.png")
-    # 6. HTTP tool
-    ui.active_tool = 3
-    ui.render().save(out / "06_tool_http.png")
-    # 7. Records & diff
-    ui.active_tool = None
-    ui.tab = 3
-    ui.render().save(out / "07_records.png")
-    # 8-10. Wi-Fi analyzer
     ui.load_wifi_sample()
-    ui.tab = 2
-    ui.active_tool = 6
+
+    # 1. Main Menu (网络侦测)
+    ui.nav_stack = ["menu"]
+    ui.menu_cat_idx = 0
+    ui.menu_item_idx = 0
+    ui.render().save(out / "01_main_menu.png")
+
+    # 2. Main Menu (工业协议)
+    ui.menu_cat_idx = 3
+    ui.menu_item_idx = 0
+    ui.render().save(out / "02_menu_industrial.png")
+
+    # 3. LAN Overview
+    ui.nav_stack = ["menu", "lan"]
+    ui.lan_view = 0
+    ui.render().save(out / "03_lan_overview.png")
+
+    # 4. LAN Devices
+    ui.lan_view = 1
+    ui.dev_idx = 2  # highlight NEW Siemens PLC
+    ui.render().save(out / "04_lan_devices.png")
+
+    # 5. Device Detail
+    ui.nav_stack = ["menu", "lan", "lan_detail"]
+    ui.render().save(out / "05_device_detail.png")
+
+    # 6. Wi-Fi Analyzer
+    ui.nav_stack = ["menu", "wifi"]
     ui.wifi_view = 0
-    ui.render().save(out / "08_wifi_analyzer.png")
+    ui.render().save(out / "06_wifi_analyzer.png")
+
+    # 7. Wi-Fi Channels
     ui.wifi_view = 1
     ui.wifi_band = "2.4 GHz"
-    ui.render().save(out / "09_wifi_channels.png")
-    ui.wifi_view = 2
-    ui.render().save(out / "10_wifi_signal.png")
+    ui.render().save(out / "07_wifi_channels.png")
+
+    # 8. Ping
+    ui.nav_stack = ["menu", "ping"]
+    ui.render().save(out / "08_tool_ping.png")
+
+    # 9. HTTP
+    ui.nav_stack = ["menu", "http"]
+    ui.render().save(out / "09_tool_http.png")
+
+    # 10. Serial / UART
+    ui.nav_stack = ["menu", "serial"]
+    ui.render().save(out / "10_tool_serial.png")
+
+    # 11. Modbus TCP
+    ui.nav_stack = ["menu", "modbus"]
+    ui.mb_view = 0
+    ui.mb_pt_idx = 2
+    ui.render().save(out / "11_modbus_tcp.png")
+
+    # 12. Siemens S7
+    ui.nav_stack = ["menu", "s7"]
+    ui.s7_view = 0
+    ui.s7_pt_idx = 2
+    ui.render().save(out / "12_siemens_s7.png")
+
+    # Cleanup preview sentinel
+    ui.serial_mgr._fd = None
 
 
 def main() -> None:
