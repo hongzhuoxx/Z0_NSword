@@ -14,9 +14,10 @@ from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 
-from .oui import is_randomized_mac, lookup_vendor, normalize_mac
+from .oui import PRIVATE_MAC_LABEL, is_randomized_mac, lookup_vendor, normalize_mac
 
 CATEGORIES = [
+    "本机",
     "路由器/网关",
     "电脑",
     "手机/平板",
@@ -28,6 +29,7 @@ CATEGORIES = [
 ]
 
 CATEGORY_SHORT = {
+    "本机": "本机",
     "路由器/网关": "路由",
     "电脑": "电脑",
     "手机/平板": "手机",
@@ -376,6 +378,66 @@ def _gateway_service(services: list[str], ssdp_server: str = "") -> str:
     return ""
 
 
+def local_device_identity(vendor: str, iface: str = "") -> tuple[str, str, str]:
+    """Return vendor, category and reason for the device running the app."""
+    if not vendor or vendor in ("未知厂商", PRIVATE_MAC_LABEL):
+        vendor = "本机"
+    return vendor, "本机", f"本机 ({iface})，运行网剑的设备" if iface else "本机，运行网剑的设备"
+
+
+def hostname_identity(hostname: str) -> tuple[str, str] | None:
+    """Identify computers and mobile devices from distinctive hostname evidence."""
+    full = (hostname or "").strip().lower()
+    if not full:
+        return None
+    h = full.split(".")[0] if not re.fullmatch(r"\d+(\.\d+){3}", full) else ""
+    if not h:
+        return None
+    tokens = [t for t in re.split(r"[^a-z0-9]+|[\u0080-\uffff]+", h) if t]
+
+    computer = (
+        any(k in h for k in (
+            "macbook", "macmini", "mac-mini", "mac_mini", "mac mini",
+            "macstudio", "mac-studio", "mac_studio", "mac studio",
+            "macpro", "mac-pro", "imac", "thinkpad", "thinkbook", "matebook",
+            "magicbook", "xiaomibook", "redmibook", "galaxybook", "surface-laptop",
+            "surface-pro", "chromebook", "笔记本", "台式机",
+        ))
+        or any(
+            t.startswith(("desktop", "laptop", "windows", "ubuntu", "debian", "fedora"))
+            or t == "arch"
+            or re.fullmatch(r"pc\d*", t)
+            for t in tokens
+        )
+        or re.match(r"^win-[a-z0-9]+", h) is not None
+    )
+    if computer:
+        return "电脑", f"电脑主机名({hostname})"
+
+    # Explicit non-mobile products from brands that also make phones.
+    other_product = any(
+        k in h for k in (
+            "router", "gateway", "mesh", "camera", "printer", "speaker", "vacuum",
+            "purifier", "television", "airpurifier", "watch", "openwrt",
+        )
+    ) or any(t in ("tv", "box", "nas", "server", "ap", "hub", "plug", "lamp", "light") for t in tokens)
+
+    mobile = (
+        any(k in h for k in (
+            "iphone", "ipad", "ipod", "android", "redmi", "xiaomi", "galaxy",
+            "oneplus", "realme", "pixel", "手机", "平板",
+        ))
+        or re.match(r"^(huawei|honor|oppo|vivo|mi|poco|samsung|meizu|zte|moto|motorola)([-_ ]|$)", h) is not None
+        or any(t.startswith(("oppo", "vivo")) for t in tokens)
+        or re.match(r"^(oppo|vivo|huawei|honor)[a-z]*\d", h) is not None
+        or h in ("huawei", "honor", "mi")
+        or re.match(r"^sm-[a-z]\d", h) is not None
+    )
+    if mobile and not other_product:
+        return "手机/平板", f"移动设备主机名({hostname})"
+    return None
+
+
 def classify_device(
     ip: str,
     mac: str,
@@ -385,6 +447,7 @@ def classify_device(
     services: list[str],
     ssdp_server: str = "",
     gateway_ip: str = "",
+    netbios: bool = False,
 ) -> tuple[str, str]:
     """Classify a device and explain the evidence; generic web ports never imply a router."""
     v_low = (vendor or "").lower()
@@ -401,7 +464,20 @@ def classify_device(
         return "路由器/网关", f"默认网关({ip})"
     gw_service = _gateway_service(services, ssdp_server)
     if gw_service:
+        if vm("huawei"):
+            return "路由器/网关", f"华为 + SSDP广播{gw_service}"
         return "路由器/网关", f"SSDP广播{gw_service}"
+
+    host_tokens = [t for t in re.split(r"[^a-z0-9]+", h_low) if t]
+    host_id = hostname_identity(hostname)
+
+    # Huawei mesh/sub-routers retain router status based on DNS and management UI.
+    if vm("huawei") and 53 in pset and web:
+        return "路由器/网关", "华为 + DNS + 管理页面"
+
+    # Distinct hostnames outrank randomized-MAC, vendor and generic service hints.
+    if host_id and not vm("synology", "qnap", "hikvision", "dahua", "reolink"):
+        return host_id
 
     # 2. Camera
     if 554 in pset or vm("hikvision", "dahua", "reolink", "axis") or "onvif" in svc_low:
@@ -425,7 +501,6 @@ def classify_device(
     # 4. NAS / Server with explicit identity
     if vm("synology", "qnap") or (5000 in pset and 5001 in pset):
         return "NAS/服务器", f"NAS特征({vendor})" if vm("synology", "qnap") else "开放DSM端口(5000/5001)"
-    host_tokens = [t for t in re.split(r"[^a-z0-9]+", h_low) if t]
     if any(t in ("nas", "server", "pve", "esxi", "proxmox") or t.endswith("server") for t in host_tokens) or re.match(r"^nas\d", h_low):
         return "NAS/服务器", f"主机名特征({hostname})"
 
@@ -450,6 +525,8 @@ def classify_device(
         return "手机/平板", why
 
     # 8. Computer
+    if netbios and hostname and not vm("espressif", "tuya", "lumi", "aqara", "sonos"):
+        return "电脑", f"NetBIOS电脑名称({hostname})"
     computer_host = any(
         t.startswith(("macbook", "imac", "desktop", "laptop", "ubuntu", "debian", "fedora", "windows"))
         or t == "arch" or re.fullmatch(r"pc\d*", t)
@@ -606,6 +683,7 @@ def scan_lan(
         md = mdns_res.get(ip, {})
         sd = ssdp_res.get(ip, {})
         hostname = md.get("hostname", "")
+        from_netbios = False
         if not hostname:
             try:
                 old_to = socket.getdefaulttimeout()
@@ -620,6 +698,7 @@ def scan_lan(
                 pass
         if not hostname and ip != local_ip:
             hostname = probe_netbios_name(ip)
+            from_netbios = bool(hostname)
         if not hostname and ip == local_ip:
             hostname = socket.gethostname()
 
@@ -638,9 +717,10 @@ def scan_lan(
             services=services,
             ssdp_server=ssdp_srv,
             gateway_ip=gateway_ip,
+            netbios=from_netbios,
         )
         if ip == local_ip:
-            reason = f"本机 ({iface})；{reason}"
+            vendor, cat, reason = local_device_identity(vendor, iface)
         return {
             "ip": ip,
             "mac": mac,
@@ -652,6 +732,7 @@ def scan_lan(
             "open_ports": open_ports,
             "services": services[:8],
             "ssdp_server": ssdp_srv,
+            "hostname_source": "netbios" if from_netbios else "",
             "is_local": ip == local_ip,
             "is_gateway": ip == gateway_ip,
         }
@@ -668,6 +749,6 @@ def scan_lan(
                 pass
             report(0.66 + 0.32 * (idx / max(1, len(sorted_ips))), f"识别指纹 {idx}/{len(sorted_ips)}")
 
-    devices.sort(key=lambda d: tuple(int(p) for p in d["ip"].split(".")))
+    devices.sort(key=lambda d: (not d.get("is_local", False), tuple(int(p) for p in d["ip"].split("."))))
     report(1.0, f"扫描完成，共 {len(devices)} 台设备")
     return devices

@@ -36,7 +36,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <body>
 <header>
   <div><h1>Z0_NetSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <small>v0.1.2 · 临时网页端</small>
+  <small>v0.1.3 · 临时网页端</small>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -222,6 +222,7 @@ function renderDevices(){
   else if(cf) list=list.filter(function(d){return d.category===cf;});
   if(q) list=list.filter(function(d){return (d.ip+" "+d.mac+" "+d.vendor+" "+d.hostname+" "+(d.note||"")).toLowerCase().indexOf(q)>=0;});
   list.sort(function(a,b){
+    if(!!a.is_local!==!!b.is_local) return a.is_local?-1:1;
     var va=a[SORT.col],vb=b[SORT.col];
     if(SORT.col==="ip"){va=ipNum(va);vb=ipNum(vb);}
     if(va==null) va=99999; if(vb==null) vb=99999;

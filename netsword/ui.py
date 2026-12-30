@@ -58,6 +58,7 @@ MUTED = (148, 163, 184)
 DIM = (100, 116, 139)
 
 CAT_COLORS = {
+    "本机": (250, 204, 21),
     "路由器/网关": ACCENT,
     "电脑": SKY,
     "手机/平板": GREEN,
@@ -1255,7 +1256,7 @@ class NetSwordUI(WifiUIMixin):
             "ok": True, "status": 200, "reason": "OK", "body_bytes": 318,
             "timings": {"dns_ms": 6.2, "connect_ms": 14.5, "tls_ms": 29.1, "ttfb_ms": 48.3, "total_ms": 98.1},
             "cert": {"issuer": "Amazon / DigiCert", "days_left": 142},
-            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.2"\n  }\n}',
+            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.3"\n  }\n}',
         }
 
     def run(self) -> None:

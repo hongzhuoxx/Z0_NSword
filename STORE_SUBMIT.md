@@ -24,7 +24,7 @@ Z0_NetSword（网剑）是专为 M5Stack Cardputer Zero 打造的纯非 root 局
 
 ## 商店元数据核对
 
-- **Package**: `netsword` (`0.1.2`, `arm64`)
+- **Package**: `netsword` (`0.1.3`, `arm64`)
 - **分类（Category）**: `System Tools`
 - **许可证（License）**: `GPL-3.0-only`
 - **权限（Permissions）**: 仅 `network: true`，其余（含 `background_service`）全部为 `false`
@@ -34,5 +34,5 @@ Z0_NetSword（网剑）是专为 M5Stack Cardputer Zero 打造的纯非 root 局
 ## 提交步骤
 
 1. 将代码推送到 `https://github.com/hongzhuoxx/Z0_NetSword`。
-2. 打开 https://dev.cardputer.cc/ 登录 GitHub，上传 `netsword_0.1.2_arm64.deb`、图标与截图。
+2. 打开 https://dev.cardputer.cc/ 登录 GitHub，上传 `netsword_0.1.3_arm64.deb`、图标与截图。
 3. 首次上架在 PR 评论区附上十几秒真机运行小视频即可。

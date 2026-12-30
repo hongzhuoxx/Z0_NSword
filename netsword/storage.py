@@ -52,9 +52,9 @@ class Store:
 
     def _refresh_saved_identification(self) -> None:
         """Apply the current vendor database and classifier to scans saved by older versions."""
-        legacy = [sc for sc in self.scans if isinstance(sc, dict) and sc.get("identification_version") != 2]
+        legacy = [sc for sc in self.scans if isinstance(sc, dict) and sc.get("identification_version") != 3]
         if legacy:
-            from .discovery import classify_device
+            from .discovery import classify_device, local_device_identity
             from .oui import lookup_vendor
 
             cache: dict[str, str] = {}
@@ -83,10 +83,12 @@ class Store:
                         services=d.get("services") or [],
                         ssdp_server=d.get("ssdp_server") or "",
                         gateway_ip=gateway,
+                        netbios=d.get("hostname_source") == "netbios",
                     )
                     if d.get("is_local"):
-                        d["reason"] = f"本机 ({sc.get('iface', '')})；{d['reason']}"
-                sc["identification_version"] = 2
+                        d["vendor"], d["category"], d["reason"] = local_device_identity(d["vendor"], sc.get("iface", ""))
+                sc["devices"] = sorted(devices, key=lambda d: not (isinstance(d, dict) and d.get("is_local")))
+                sc["identification_version"] = 3
             if self.scans:
                 latest = self.scans[-1]
                 if isinstance(latest, dict):
@@ -180,7 +182,7 @@ class Store:
             "count": len(enriched),
             "new_count": sum(1 for d in enriched if d.get("is_new")),
             "devices": enriched,
-            "identification_version": 2,
+            "identification_version": 3,
         }
         self.scans.append(scan_rec)
         if len(self.scans) > 30:
