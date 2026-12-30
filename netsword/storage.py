@@ -48,6 +48,55 @@ class Store:
             ],
         })
         self.scans: list[dict[str, Any]] = self._load_json(self.scans_path, [])
+        self._refresh_saved_identification()
+
+    def _refresh_saved_identification(self) -> None:
+        """Apply the current vendor database and classifier to scans saved by older versions."""
+        legacy = [sc for sc in self.scans if isinstance(sc, dict) and sc.get("identification_version") != 2]
+        if legacy:
+            from .discovery import classify_device
+            from .oui import lookup_vendor
+
+            cache: dict[str, str] = {}
+
+            def vendor_for(d: dict[str, Any]) -> str:
+                mac = d.get("mac") or ""
+                if not mac:
+                    return d.get("vendor") or "未知厂商"
+                if mac not in cache:
+                    cache[mac] = lookup_vendor(mac)
+                return cache[mac]
+
+            for sc in legacy:
+                devices = sc.get("devices", [])
+                gateway = next((d.get("ip", "") for d in devices if isinstance(d, dict) and d.get("is_gateway")), "")
+                for d in devices:
+                    if not isinstance(d, dict) or ("reason" not in d and "open_ports" not in d):
+                        continue
+                    d["vendor"] = vendor_for(d)
+                    d["category"], d["reason"] = classify_device(
+                        ip=d.get("ip", ""),
+                        mac=d.get("mac") or "",
+                        vendor=d["vendor"],
+                        hostname=d.get("hostname") or "",
+                        open_ports=d.get("open_ports") or [],
+                        services=d.get("services") or [],
+                        ssdp_server=d.get("ssdp_server") or "",
+                        gateway_ip=gateway,
+                    )
+                    if d.get("is_local"):
+                        d["reason"] = f"本机 ({sc.get('iface', '')})；{d['reason']}"
+                sc["identification_version"] = 2
+            if self.scans:
+                latest = self.scans[-1]
+                if isinstance(latest, dict):
+                    known = self.state.get("known_devices", {})
+                    for d in latest.get("devices", []):
+                        if isinstance(d, dict):
+                            k = known.get(self.device_key(d))
+                            if isinstance(k, dict):
+                                k["vendor"] = d.get("vendor", k.get("vendor", ""))
+                                k["category"] = d.get("category", k.get("category", "未知"))
 
     @staticmethod
     def _load_json(path: Path, default: Any) -> Any:
@@ -131,6 +180,7 @@ class Store:
             "count": len(enriched),
             "new_count": sum(1 for d in enriched if d.get("is_new")),
             "devices": enriched,
+            "identification_version": 2,
         }
         self.scans.append(scan_rec)
         if len(self.scans) > 30:

@@ -32,9 +32,9 @@ class TestNetSword(unittest.TestCase):
         self.assertEqual(normalize_mac("3C-22-FB-08-4D-E2"), "3c:22:fb:08:4d:e2")
         self.assertEqual(lookup_vendor("3c:22:fb:08:4d:e2"), "Apple")
         self.assertEqual(lookup_vendor("24:6f:28:aa:bb:cc"), "Espressif")
-        self.assertEqual(lookup_vendor("10:e1:77:01:02:03"), "Bambu Lab")
+        self.assertEqual(lookup_vendor("10:e1:77:01:02:03"), "Commscope")
         self.assertTrue(is_randomized_mac("da:a1:19:11:22:33"))
-        self.assertEqual(lookup_vendor("da:a1:19:11:22:33"), "随机MAC(隐私)")
+        self.assertEqual(lookup_vendor("da:a1:19:11:22:33"), "随机MAC（隐私地址）")
 
     def test_arp_and_neigh_parsing(self) -> None:
         neigh = (

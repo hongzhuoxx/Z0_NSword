@@ -49,6 +49,17 @@ A pure **non-root** LAN device detector & network toolbox built for **M5Stack Ca
 - 导出目录：`~/netsword-exports/`
 - 打包 arm64 `.deb`：`./scripts/build-deb.sh`
 
+## 离线厂商库与设备分类 / Offline Vendor Database & Classification
+
+- 内置 IEEE 官方完整 MA-L、MA-M、MA-S 数据（2026-12-30 下载），去重并精简厂商名后保存为 `assets/oui.bin`。首次查询时以只读方式映射文件并进行二分查找，优先匹配更具体的地址段。
+- 本地管理地址（第二个十六进制字符为 2、6、A、E）显示为 **随机MAC（隐私地址）**，并作为手机/平板的判断线索。
+- 仅当前网卡的默认网关、广播 InternetGatewayDevice/WANIPConnection 等网关服务的设备，或同时满足路由器厂商、DNS 和 Web 端口条件的设备，才会标记为路由器/网关；设备详情显示分类依据。
+- 更新厂商库：`python3 scripts/build-oui.py`（下载官方 CSV；也可用 `--input-dir` 指定已下载文件所在目录）。
+
+### IEEE 数据许可 / IEEE Data License
+
+数据来源为 [IEEE Registration Authority](https://standards.ieee.org/products-programs/regauth/) 的公开注册表。IEEE 未为该数据指定单独的开源许可证；IEEE 不对 OUI 公开列表主张版权，也不限制其分发，并建议直接从 IEEE 获取并定期更新数据（参见 [Debian ieee-data 版权说明](https://sources.debian.org/src/ieee-data/20210605.1/debian/copyright/)）。厂商名称及商标归各自所有者所有。详见 [LICENSE](LICENSE) 和 [assets/OUI-NOTICE.txt](assets/OUI-NOTICE.txt)。
+
 ## 许可证 / License
 
 本项目代码采用 **GPL-3.0-only** 许可证开源，详见 [LICENSE](LICENSE)（含第三方字体与 OUI 数据许可说明）。

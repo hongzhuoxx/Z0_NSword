@@ -130,6 +130,26 @@ def trunc(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int) -> str:
     return text[:lo] + ell
 
 
+def wrap_detail(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int, max_lines: int = 2) -> list[str]:
+    if draw.textlength(text, font=font) <= max_w:
+        return [text]
+    out: list[str] = []
+    rest = text
+    while rest and len(out) < max_lines - 1:
+        lo, hi = 1, len(rest)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if draw.textlength(rest[:mid], font=font) <= max_w:
+                lo = mid
+            else:
+                hi = mid - 1
+        out.append(rest[:lo])
+        rest = rest[lo:].lstrip()
+    if rest:
+        out.append(trunc(draw, rest, font, max_w))
+    return out
+
+
 def pill(
     draw: ImageDraw.ImageDraw,
     x: int,
@@ -895,20 +915,42 @@ class NetSwordUI(WifiUIMixin):
 
         mac = d.get("mac") or "未获取到MAC"
         vendor = d.get("vendor") or "未知厂商"
-        draw.text((12, 44), trunc(draw, f"MAC: {mac}  ({vendor})", self.fonts.small, W - 24), font=self.fonts.small, fill=TEXT)
-
         hn = d.get("hostname") or "-"
         note = f" [{d['note']}]" if d.get("note") else ""
-        draw.text((12, 60), trunc(draw, f"主机名: {hn}{note}", self.fonts.small, W - 24), font=self.fonts.small, fill=MUTED)
-
         reason = d.get("reason") or "-"
-        draw.text((12, 76), trunc(draw, f"类型: {cat} · {reason}", self.fonts.small, W - 24), font=self.fonts.small, fill=SKY)
-
         ports = ", ".join(str(p) for p in d.get("open_ports", [])) or "无"
-        draw.text((12, 92), trunc(draw, f"端口: {ports}", self.fonts.small, W - 24), font=self.fonts.small, fill=GREEN)
-
         svcs = "; ".join(d.get("services", [])) or "无mDNS/UPnP广播"
-        draw.text((12, 108), trunc(draw, f"服务: {svcs}", self.fonts.tiny, W - 24), font=self.fonts.tiny, fill=DIM)
+        width = W - 24
+
+        mac_text = f"MAC: {mac}  ({vendor})"
+        reason_lines = wrap_detail(draw, f"依据: {reason}", self.fonts.small, width, 2)
+        separate_vendor = draw.textlength(mac_text, font=self.fonts.small) > width
+
+        lines: list[tuple[str, Any, Any]] = []
+        if separate_vendor:
+            lines.append((f"MAC: {mac}", self.fonts.small, TEXT))
+            lines.append((f"厂商: {vendor}", self.fonts.small, TEXT))
+        else:
+            lines.append((mac_text, self.fonts.small, TEXT))
+        lines.append((f"主机名: {hn}{note}", self.fonts.small, MUTED))
+        for line in reason_lines:
+            lines.append((line, self.fonts.small, SKY))
+        if len(lines) <= 3:
+            lines.append((f"端口: {ports}", self.fonts.small, GREEN))
+            lines.append((f"服务: {svcs}", self.fonts.tiny, DIM))
+            positions = [44, 60, 76, 92, 108]
+        elif len(lines) == 4 and not separate_vendor:
+            lines.append((f"端口: {ports}", self.fonts.small, GREEN))
+            lines.append((f"服务: {svcs}", self.fonts.tiny, DIM))
+            positions = [43, 57, 71, 85, 99, 113]
+        else:
+            lines.append((f"端口: {ports}   服务: {svcs}", self.fonts.tiny, GREEN))
+            if len(lines) == 5:
+                positions = [44, 60, 76, 92, 108]
+            else:
+                positions = [43, 57, 71, 85, 99, 113]
+        for (text, font, color), y in zip(lines, positions):
+            draw.text((12, y), trunc(draw, text, font, width), font=font, fill=color)
 
         # Quick jump bar
         draw.rounded_rectangle((6, 131, W - 6, 148), radius=4, fill=ROW_BG, outline=BORDER)
@@ -1189,10 +1231,10 @@ class NetSwordUI(WifiUIMixin):
             {"ip": "192.168.1.25", "mac": "a4:83:e7:99:1a:02", "vendor": "Apple", "hostname": "iPhone-16", "category": "手机/平板", "reason": "iOS同步端口(62078)", "rtt_ms": 6.4, "open_ports": [62078], "services": ["_airplay._tcp.local"], "is_new": False, "note": ""},
             {"ip": "192.168.1.40", "mac": "00:11:32:aa:bb:cc", "vendor": "Synology", "hostname": "DS923-NAS", "category": "NAS/服务器", "reason": "NAS特征(Synology)", "rtt_ms": 1.8, "open_ports": [22, 80, 445, 5000, 5001], "services": ["_smb._tcp.local"], "is_new": False, "note": ""},
             {"ip": "192.168.1.66", "mac": "24:6f:28:11:22:33", "vendor": "Espressif", "hostname": "esp32-sensor", "category": "IoT", "reason": "IoT厂商(Espressif)", "rtt_ms": 8.1, "open_ports": [80, 1883], "services": ["_esphomelib._tcp.local"], "is_new": True, "note": ""},
-            {"ip": "192.168.1.72", "mac": "10:e1:77:44:55:66", "vendor": "Bambu Lab", "hostname": "Bambu-P2S", "category": "IoT", "reason": "IoT厂商(Bambu Lab)", "rtt_ms": 4.9, "open_ports": [80, 8883], "services": [], "is_new": False, "note": "3D打印机"},
+            {"ip": "192.168.1.72", "mac": "10:e1:77:44:55:66", "vendor": "Commscope", "hostname": "Bambu-P2S", "category": "IoT", "reason": "智能家居/ESP协议特征", "rtt_ms": 4.9, "open_ports": [80, 8883], "services": [], "is_new": False, "note": "3D打印机"},
             {"ip": "192.168.1.80", "mac": "44:19:b6:77:88:99", "vendor": "Hikvision", "hostname": "IPC-Door", "category": "摄像头", "reason": "开放RTSP(554)", "rtt_ms": 2.4, "open_ports": [80, 554, 8000], "services": [], "is_new": False, "note": ""},
             {"ip": "192.168.1.95", "mac": "00:1b:a9:33:22:11", "vendor": "Brother", "hostname": "HL-L2350", "category": "打印机", "reason": "打印端口/IPP服务", "rtt_ms": 5.2, "open_ports": [80, 631, 9100], "services": ["_ipp._tcp.local"], "is_new": False, "note": ""},
-            {"ip": "192.168.1.119", "mac": "da:a1:19:88:77:66", "vendor": "随机MAC(隐私)", "hostname": "", "category": "手机/平板", "reason": "随机隐私MAC(常见于手机/平板)", "rtt_ms": 11.3, "open_ports": [], "services": [], "is_new": True, "note": ""},
+            {"ip": "192.168.1.119", "mac": "da:a1:19:88:77:66", "vendor": "随机MAC（隐私地址）", "hostname": "", "category": "手机/平板", "reason": "随机隐私MAC(常见于手机/平板)", "rtt_ms": 11.3, "open_ports": [], "services": [], "is_new": True, "note": ""},
         ]
         # Populate sample scans for Records tab
         self.store.scans = [
@@ -1213,7 +1255,7 @@ class NetSwordUI(WifiUIMixin):
             "ok": True, "status": 200, "reason": "OK", "body_bytes": 318,
             "timings": {"dns_ms": 6.2, "connect_ms": 14.5, "tls_ms": 29.1, "ttfb_ms": 48.3, "total_ms": 98.1},
             "cert": {"issuer": "Amazon / DigiCert", "days_left": 142},
-            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.1"\n  }\n}',
+            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.2"\n  }\n}',
         }
 
     def run(self) -> None:

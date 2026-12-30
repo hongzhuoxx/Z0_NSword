@@ -1,0 +1,18 @@
+IEEE Registration Authority MAC address public listings
+Retrieved: 2026-12-30
+Sources:
+  MA-L (24-bit): https://standards-oui.ieee.org/oui/oui.csv
+  MA-M (28-bit): https://standards-oui.ieee.org/oui28/mam.csv
+  MA-S (36-bit): https://standards-oui.ieee.org/oui36/oui36.csv
+
+License: IEEE public listing; IEEE does not provide a specific open-source license.
+IEEE does not assert any copyright in the OUI Public Listing or attempt to restrict
+distribution of the listing in any way. The IEEE Registration Authority does,
+however, strongly encourage those who use the list to obtain it directly from IEEE
+(and to update it on a regular basis) to ensure the integrity of the information.
+This statement is recorded in Debian's ieee-data copyright file:
+https://sources.debian.org/src/ieee-data/20210605.1/debian/copyright/
+
+The data are provided as-is, without IEEE endorsement. Vendor names and trademarks
+belong to their respective owners. Organization addresses were removed and vendor
+names shortened for the offline database. Rebuild with scripts/build-oui.py.

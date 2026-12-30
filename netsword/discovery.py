@@ -10,6 +10,7 @@ import struct
 import subprocess
 import threading
 import time
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 
@@ -339,6 +340,42 @@ def probe_key_ports(ip: str, ports: list[int] | None = None, timeout_s: float = 
     return open_ports
 
 
+_WEB_PORTS = (80, 443, 8000, 8080, 8443)
+_ROUTER_VENDORS = (
+    "tp-link", "asus", "asustek", "netgear", "ubiquiti", "mikrotik", "routerboard",
+    "h3c", "tenda", "ruijie", "huawei", "d-link", "zyxel", "linksys", "cisco",
+    "juniper", "mercusys", "draytek", "keenetic", "fortinet",
+)
+
+
+@lru_cache(maxsize=None)
+def _vendor_pattern(keys: tuple[str, ...]) -> re.Pattern[str]:
+    # Avoid false matches inside unrelated vendor names, e.g. "hp" or "lg".
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(k) for k in keys) + r")(?![a-z0-9])")
+
+
+def _has_vendor(vendor: str, keys: tuple[str, ...]) -> bool:
+    return bool(_vendor_pattern(keys).search(vendor))
+
+
+_GATEWAY_SERVICE = re.compile(
+    r"(?:^|:)(internetgatewaydevice|wanipconnection|wanpppconnection)(?::\d+)?$",
+    re.IGNORECASE,
+)
+
+
+def _gateway_service(services: list[str], ssdp_server: str = "") -> str:
+    for s in list(services) + ([ssdp_server] if ssdp_server else []):
+        m = _GATEWAY_SERVICE.search((s or "").strip())
+        if m:
+            return {
+                "internetgatewaydevice": "InternetGatewayDevice",
+                "wanipconnection": "WANIPConnection",
+                "wanpppconnection": "WANPPPConnection",
+            }[m.group(1).lower()]
+    return ""
+
+
 def classify_device(
     ip: str,
     mac: str,
@@ -349,73 +386,128 @@ def classify_device(
     ssdp_server: str = "",
     gateway_ip: str = "",
 ) -> tuple[str, str]:
-    """Multi-signal device classifier returning (category, chinese_reason)."""
+    """Classify a device and explain the evidence; generic web ports never imply a router."""
     v_low = (vendor or "").lower()
     h_low = (hostname or "").lower()
     svc_low = " ".join(services).lower() + " " + (ssdp_server or "").lower()
     pset = set(open_ports)
+    web = [p for p in _WEB_PORTS if p in pset]
 
-    # 1. Router / Gateway
+    def vm(*keys: str) -> bool:
+        return _has_vendor(v_low, tuple(keys))
+
+    # 1. Router / Gateway: default gateway or strong evidence only.
     if gateway_ip and ip == gateway_ip:
-        return "路由器/网关", "本网段默认网关"
-    if any(k in svc_low for k in ("internetgatewaydevice", "wanipconnection", "router", "openwrt")):
-        return "路由器/网关", "UPnP/网关服务特征"
-    if (53 in pset and (80 in pset or 443 in pset)) and any(
-        k in v_low for k in ("tp-link", "asus", "netgear", "ubiquiti", "mikrotik", "h3c", "tenda", "ruijie", "huawei")
-    ):
-        return "路由器/网关", f"{vendor} + DNS/Web端口"
+        return "路由器/网关", f"默认网关({ip})"
+    gw_service = _gateway_service(services, ssdp_server)
+    if gw_service:
+        return "路由器/网关", f"SSDP广播{gw_service}"
 
     # 2. Camera
-    if 554 in pset or any(k in v_low for k in ("hikvision", "dahua", "reolink", "axis")) or "onvif" in svc_low:
-        why = "开放RTSP(554)" if 554 in pset else f"摄像头厂商({vendor})"
+    if 554 in pset or vm("hikvision", "dahua", "reolink", "axis") or "onvif" in svc_low:
+        if 554 in pset:
+            why = "开放RTSP(554)"
+        elif "onvif" in svc_low:
+            why = "ONVIF摄像头服务"
+        else:
+            why = f"摄像头厂商({vendor})"
         return "摄像头", why
 
     # 3. Printer
-    if 9100 in pset or 631 in pset or "_ipp._tcp" in svc_low or "_printer._tcp" in svc_low:
-        return "打印机", "打印端口/IPP服务"
-    if any(k in v_low for k in ("canon", "epson", "brother")) or "printer" in h_low:
-        return "打印机", f"打印机厂商/主机名({vendor})"
+    for p in (9100, 631):
+        if p in pset:
+            return "打印机", f"打印端口({p})"
+    if "_ipp._tcp" in svc_low or "_printer._tcp" in svc_low:
+        return "打印机", "IPP/打印服务广播"
+    if vm("canon", "epson", "brother") or "printer" in h_low:
+        return "打印机", f"打印机厂商/主机名({vendor if vm('canon', 'epson', 'brother') else hostname})"
 
-    # 4. NAS / Server
-    if any(k in v_low for k in ("synology", "qnap")) or (5000 in pset and 5001 in pset):
-        return "NAS/服务器", f"NAS特征({vendor or 'DSM端口'})"
-    if "nas" in h_low or "server" in h_low or "pve" in h_low or "esxi" in h_low:
+    # 4. NAS / Server with explicit identity
+    if vm("synology", "qnap") or (5000 in pset and 5001 in pset):
+        return "NAS/服务器", f"NAS特征({vendor})" if vm("synology", "qnap") else "开放DSM端口(5000/5001)"
+    host_tokens = [t for t in re.split(r"[^a-z0-9]+", h_low) if t]
+    if any(t in ("nas", "server", "pve", "esxi", "proxmox") or t.endswith("server") for t in host_tokens) or re.match(r"^nas\d", h_low):
         return "NAS/服务器", f"主机名特征({hostname})"
-    if 22 in pset and (445 in pset or 80 in pset or 8080 in pset) and any(
-        k in v_low for k in ("raspberry pi", "qemu", "vmware", "virtualbox", "hyper-v")
+
+    # 5. Secondary router: require all three signals.
+    if 53 in pset and web and _has_vendor(v_low, _ROUTER_VENDORS):
+        return "路由器/网关", f"{vendor}+DNS(53)+Web({web[0]})"
+
+    if 22 in pset and (445 in pset or 80 in pset or 8080 in pset) and vm(
+        "raspberry pi", "qemu", "vmware", "virtualbox", "hyper-v"
     ):
         return "NAS/服务器", f"{vendor} + SSH/服务端口"
 
-    # 5. IoT
-    if any(k in v_low for k in ("espressif", "tuya", "lumi", "aqara", "bambu", "philips hue", "sonos")):
+    # 6. IoT
+    if vm("espressif", "tuya", "lumi", "aqara", "bambu", "bambu lab", "philips hue", "sonos"):
         return "IoT", f"IoT厂商({vendor})"
     if 1883 in pset or "_hap._tcp" in svc_low or "_esphomelib._tcp" in svc_low or "esp32" in h_low or "bambu" in h_low:
         return "IoT", "智能家居/ESP协议特征"
 
-    # 6. Phone / Tablet
+    # 7. Explicit mobile devices
     if 62078 in pset or any(k in h_low for k in ("iphone", "ipad", "android", "redmi", "mi-", "huawei-", "oppo", "vivo", "oneplus", "galaxy")):
         why = "iOS同步端口(62078)" if 62078 in pset else f"移动设备主机名({hostname})"
         return "手机/平板", why
-    if any(k in v_low for k in ("oppo", "vivo", "oneplus")):
+
+    # 8. Computer
+    computer_host = any(
+        t.startswith(("macbook", "imac", "desktop", "laptop", "ubuntu", "debian", "fedora", "windows"))
+        or t == "arch" or re.fullmatch(r"pc\d*", t)
+        for t in host_tokens
+    ) or h_low.startswith("win-")
+    if 3389 in pset:
+        return "电脑", "开放RDP(3389)"
+    if 548 in pset or computer_host:
+        return "电脑", "开放AFP(548)" if 548 in pset else f"电脑主机名({hostname})"
+
+    private = is_randomized_mac(mac)
+    if private:
+        # Locally administered addresses are common on phones, tablets and modern laptops.
+        if 445 in pset or 139 in pset or "_smb._tcp" in svc_low:
+            return "电脑", "隐私MAC + 文件共享服务"
+        if 22 in pset or "_ssh._tcp" in svc_low:
+            return "NAS/服务器", "隐私MAC + SSH服务"
+        if 53 in pset:
+            return "NAS/服务器", "隐私MAC + DNS服务(53)"
+        return "手机/平板", "随机隐私MAC，常见于手机/平板"
+
+    if vm("oppo", "vivo", "oneplus"):
         return "手机/平板", f"手机厂商({vendor})"
-    if v_low == "apple" and not (22 in pset or 445 in pset or 548 in pset) and "macbook" not in h_low and "imac" not in h_low:
+    if vm("apple") and not (22 in pset or 445 in pset or 548 in pset):
         return "手机/平板", "Apple无线终端"
 
-    # 7. Computer
-    if 3389 in pset or 548 in pset or any(k in h_low for k in ("macbook", "imac", "desktop-", "laptop-", "pc", "ubuntu", "debian", "arch", "fedora", "win")):
-        why = "开放RDP(3389)" if 3389 in pset else f"主机名/桌面协议"
-        return "电脑", why
-    if any(k in v_low for k in ("dell", "hp", "lenovo", "intel", "realtek", "microsoft", "apple")) and (
+    if vm("dell", "hp", "hpe", "lenovo", "intel", "realtek", "microsoft", "apple") and (
         22 in pset or 445 in pset or "_smb._tcp" in svc_low or "_ssh._tcp" in svc_low or not pset
     ):
         return "电脑", f"PC厂商({vendor})"
-    if any(k in v_low for k in ("xiaomi", "huawei", "samsung")) and not pset:
+    if vm("xiaomi", "huawei", "samsung") and not pset:
         return "手机/平板", f"移动/消费品牌({vendor})"
-    if is_randomized_mac(mac) and not pset:
-        return "手机/平板", "随机隐私MAC(常见于手机/平板)"
-    if any(k in v_low for k in ("sony", "nintendo", "lg", "google", "amazon")):
+
+    if any(k in svc_low for k in ("mediarenderer", "_googlecast._tcp", "_airplay._tcp", "_raop._tcp")):
+        return "IoT", "媒体/投屏服务广播"
+    if vm("sony", "nintendo", "lg", "google", "amazon", "silicon laboratories", "nordic semiconductor", "bouffalo", "midea"):
         return "IoT", f"影音/智能终端({vendor})"
 
+    # 9. Service-based fallbacks.
+    if 53 in pset:
+        return "NAS/服务器", "开放DNS(53)，非默认网关"
+    if 22 in pset or 3306 in pset or 6379 in pset or "_ssh._tcp" in svc_low:
+        ps = "/".join(str(p) for p in (22, 3306, 6379) if p in pset)
+        return "NAS/服务器", f"服务器服务({ps})" if ps else "SSH服务广播"
+    if 445 in pset or "_smb._tcp" in svc_low:
+        return "NAS/服务器", "SMB文件共享服务"
+
+    if web:
+        ps = "/".join(str(p) for p in web[:2])
+        if vm("xiaomi", "huawei", "samsung") or any(
+            k in svc_low for k in ("_hap.", "wemo", "shelly", "zigbee", "hue")
+        ):
+            return "IoT", f"Web({ps}) + 智能设备线索"
+        return "未知", f"仅发现Web服务({ps})，无法确定类型"
+    if services or ssdp_server:
+        if "mediaserver" in svc_low:
+            return "NAS/服务器", "UPnP媒体服务器"
+        return "未知", "仅发现通用服务，无法确定类型"
     return "未知", "暂未匹配到明确指纹"
 
 
@@ -533,6 +625,8 @@ def scan_lan(
 
         open_ports = probe_key_ports(ip) if not (cancel_event and cancel_event.is_set()) else []
         services = list(md.get("services", [])) + list(sd.get("services", []))
+        # Keep strong gateway evidence within the services retained in scan history.
+        services.sort(key=lambda service: not bool(_gateway_service([service])))
         ssdp_srv = sd.get("server", "")
 
         cat, reason = classify_device(
@@ -546,7 +640,7 @@ def scan_lan(
             gateway_ip=gateway_ip,
         )
         if ip == local_ip:
-            reason = f"本机 ({iface})"
+            reason = f"本机 ({iface})；{reason}"
         return {
             "ip": ip,
             "mac": mac,

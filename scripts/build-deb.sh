@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="0.1.1"
+VERSION="0.1.2"
 PKG_NAME="netsword_${VERSION}_arm64.deb"
 STAGE="${ROOT_DIR}/pkg_stage_tmp"
 
@@ -23,7 +23,8 @@ chmod 0755 "${STAGE}/usr/bin/netsword-ui"
 cp "${ROOT_DIR}/netsword/"*.py "${STAGE}/usr/lib/netsword/netsword/"
 cp "${ROOT_DIR}/netsword/web_index.html" "${STAGE}/usr/lib/netsword/netsword/"
 
-cp "${ROOT_DIR}/assets/oui_compact.json" "${STAGE}/usr/share/netsword/oui_compact.json"
+cp "${ROOT_DIR}/assets/oui.bin" "${STAGE}/usr/share/netsword/oui.bin"
+cp "${ROOT_DIR}/assets/OUI-NOTICE.txt" "${STAGE}/usr/share/netsword/OUI-NOTICE.txt"
 cp "${ROOT_DIR}/assets/fonts/DroidSansFallbackFull.ttf" "${STAGE}/usr/share/netsword/fonts/"
 cp "${ROOT_DIR}/assets/fonts/DejaVuSans.ttf" "${STAGE}/usr/share/netsword/fonts/"
 

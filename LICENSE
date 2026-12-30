@@ -706,9 +706,18 @@ Public License instead of this License.  But first, please read
 THIRD-PARTY ATTRIBUTIONS / 第三方组件许可声明
 ================================================================================
 
-1. Compact Offline MAC OUI Vendor Database (assets/oui_compact.json)
-   - Curated common IEEE MA-L (OUI) 24-bit vendor prefix mappings derived from
-     public IEEE Standards Association OUI registry data.
+1. Compact Offline MAC OUI Vendor Database (assets/oui.bin)
+   - Full public IEEE Registration Authority MA-L, MA-M and MA-S listings,
+     retrieved 2026-12-30 from standards-oui.ieee.org (oui/oui.csv,
+     oui28/mam.csv, oui36/oui36.csv). Addresses removed; vendor names shortened.
+   - License: IEEE publishes these listings publicly without a specific
+     open-source license. IEEE does not assert any copyright in the OUI Public
+     Listing or attempt to restrict distribution of the listing in any way.
+     IEEE encourages users to obtain the list directly from IEEE and update it
+     regularly. See https://sources.debian.org/src/ieee-data/20210605.1/debian/copyright/
+     and assets/OUI-NOTICE.txt.
+   - These data are not relicensed under GPL-3.0. Vendor names and trademarks
+     remain the property of their respective owners.
 
 2. Droid Sans Fallback Font (assets/fonts/DroidSansFallbackFull.ttf)
    - Copyright (C) 2008 The Android Open Source Project
