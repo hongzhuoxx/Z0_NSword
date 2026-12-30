@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="0.2.0"
+VERSION="0.2.1"
 PKG_NAME="netsword_${VERSION}_arm64.deb"
 STAGE="${ROOT_DIR}/pkg_stage_tmp"
 
@@ -16,6 +16,10 @@ mkdir -p "${STAGE}/usr/share/APPLaunch/bin"
 mkdir -p "${STAGE}/usr/share/APPLaunch/share/images"
 
 cp "${ROOT_DIR}/packaging/DEBIAN/control" "${STAGE}/DEBIAN/control"
+for s in postinst postrm; do
+  cp "${ROOT_DIR}/packaging/DEBIAN/${s}" "${STAGE}/DEBIAN/${s}"
+  chmod 0755 "${STAGE}/DEBIAN/${s}"
+done
 
 cp "${ROOT_DIR}/packaging/usr/bin/netsword-ui" "${STAGE}/usr/bin/netsword-ui"
 chmod 0755 "${STAGE}/usr/bin/netsword-ui"

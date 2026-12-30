@@ -73,11 +73,12 @@ class PlcUIMixin:
         self.s7_single_dtype = "INT"
         self.s7_single_res: dict[str, Any] | None = None
 
-    def open_confirm(self, title: str, lines: list[str], cb: Callable[[], None]) -> None:
+    def open_confirm(self, title: str, lines: list[str], cb: Callable[[], None], ok_label: str = "[Enter] 确认写入") -> None:
         self.confirm_active = True
         self.confirm_title = title
         self.confirm_lines = lines[:5]
         self.confirm_cb = cb
+        self.confirm_ok_label = ok_label
 
     def _save_modbus_cfg(self) -> None:
         self.store.save_modbus({
@@ -615,5 +616,5 @@ class PlcUIMixin:
         draw.text((22, 33), trunc(draw, self.confirm_title, f.small, W - 44), font=f.small, fill=CRIMSON)
         for i, line in enumerate(self.confirm_lines[:4]):
             draw.text((22, 54 + i * 16), trunc(draw, line, f.small, W - 44), font=f.small, fill=TEXT if i < 3 else CRIMSON)
-        draw.text((22, 123), "[Enter] 确认写入", font=f.small, fill=GREEN)
+        draw.text((22, 123), getattr(self, "confirm_ok_label", "[Enter] 确认写入"), font=f.small, fill=GREEN)
         draw.text((182, 123), "[Esc] 取消", font=f.small, fill=MUTED)

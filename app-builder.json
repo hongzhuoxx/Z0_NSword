@@ -1,12 +1,12 @@
 {
   "package_name": "netsword",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "app_name": "Z0_NetSword",
   "bin_name": "NetSword",
   "description": "Z0_NetSword (网剑) - Non-root LAN detector, network, serial & PLC toolbox for M5Stack Cardputer Zero",
   "store": {
-    "summary": "网剑：局域网侦测、Wi-Fi分析、串口与Modbus/S7工控调试工具箱，支持手机网页端",
-    "description": "Z0_NetSword（网剑）v0.2.0 是专为 M5Stack Cardputer Zero 打造的纯非 root 网络、串口与工业协议口袋工具箱。\n\n- 全新分层功能菜单：开机进入 4 大分类入口（网络侦测 / 网络诊断 / 协议调试 / 工业协议），每项功能独享 320×170 全屏独立界面；短按 Esc 逐级返回上一步，长按 Esc（约 0.75 秒）任意界面安全退出\n- 网络侦测：局域网设备扫描与完整 IEEE 厂商识别（含新增设备高亮、随机 MAC 标注、历史对比与 JSON/CSV 导出），以及 Wi-Fi 分析仪（2.4/5G 热点列表、信道拥挤图与实时信号曲线）\n- 网络诊断：Ping 测试（ICMP/TCP 连续延迟波形与抖动）、端口扫描（预设/范围与 Banner）、非 root 路由追踪、DNS 查询\n- 协议调试：TCP/UDP 客户端与监听、HTTP 请求工具（耗时拆分与 TLS 证书有效期）、串口通讯工具（UART 自动枚举 ttyUSB/ttyACM、波特率与数据帧配置、ASCII/HEX 收发与快捷指令）\n- 工业协议：纯 Python Modbus TCP（FC01-06/15/16、多数据类型与 ABCD/CDAB/BADC/DCBA 字节序、1s 定时轮询）与西门子 S7（ISO-on-TCP 102 端口，支持 S7-200 SMART/300/400/1200/1500 的 DB/M/I/Q 读写），内置默认只读锁与写入二次确认弹窗，防止误触现场设备\n- 临时手机网页端：仅在应用打开时运行于 8089 端口，支持手机编辑点位表、串口收发与大表格查看，退出应用即停",
+    "summary": "网剑：局域网侦测、Wi-Fi分析、网络配置、串口与Modbus/S7工控调试工具箱",
+    "description": "Z0_NetSword（网剑）v0.2.1 是专为 M5Stack Cardputer Zero 打造的纯非 root 网络、串口与工业协议口袋工具箱。\n\n- 全新分层功能菜单：开机进入 4 大分类入口（网络侦测 / 网络诊断 / 协议调试 / 工业协议），每项功能独享 320×170 全屏独立界面；短按 Esc 逐级返回上一步，长按 Esc（约 0.75 秒）任意界面安全退出\n- 网络侦测：局域网设备扫描与完整 IEEE 厂商识别（含新增设备高亮、随机 MAC 标注、历史对比与 JSON/CSV 导出），Wi-Fi 分析仪（2.4/5G 热点列表、信道拥挤图与实时信号曲线），以及网络配置（对指定网卡或已保存的 Wi-Fi/有线网络设置 DHCP/静态 IP、子网掩码、网关与 DNS，网关可留空以便直连 PLC，内置常用方案并可保存自定义方案，应用前二次确认，支持一键恢复 DHCP）\n- 网络诊断：Ping 测试（ICMP/TCP 连续延迟波形与抖动）、端口扫描（预设/范围与 Banner）、非 root 路由追踪、DNS 查询\n- 协议调试：TCP/UDP 客户端与监听、HTTP 请求工具（耗时拆分与 TLS 证书有效期）、串口通讯工具（UART 自动枚举 ttyUSB/ttyACM、波特率与数据帧配置、ASCII/HEX 收发与快捷指令）\n- 工业协议：纯 Python Modbus TCP（FC01-06/15/16、多数据类型与 ABCD/CDAB/BADC/DCBA 字节序、1s 定时轮询）与西门子 S7（ISO-on-TCP 102 端口，支持 S7-200 SMART/300/400/1200/1500 的 DB/M/I/Q 读写），内置默认只读锁与写入二次确认弹窗，防止误触现场设备\n- 临时手机网页端：仅在应用打开时运行于 8089 端口，支持手机编辑点位表、串口收发与大表格查看，退出应用即停",
     "categories": [
       "System Tools"
     ],
@@ -16,7 +16,7 @@
       "store-screenshots/06_wifi_analyzer.png",
       "store-screenshots/10_tool_serial.png",
       "store-screenshots/11_modbus_tcp.png",
-      "store-screenshots/12_siemens_s7.png"
+      "store-screenshots/14_netconfig_editor.png"
     ],
     "icon": "assets/store_icon_256.png",
     "license": "GPL-3.0-only",
@@ -37,11 +37,11 @@
     "locales": {
       "zh-CN": {
         "title": "Z0_NetSword 网剑",
-        "summary": "网剑：局域网侦测、Wi-Fi分析、串口与Modbus/S7工控调试工具箱，支持手机网页端"
+        "summary": "网剑：局域网侦测、Wi-Fi分析、网络配置、串口与Modbus/S7工控调试工具箱"
       },
       "en": {
         "title": "Z0_NetSword",
-        "summary": "LAN detector, Wi-Fi analyzer, Serial UART & Modbus/S7 PLC toolbox for Cardputer Zero"
+        "summary": "LAN detector, Wi-Fi analyzer, network config, Serial UART & Modbus/S7 PLC toolbox"
       }
     },
     "source_repo": "https://github.com/hongzhuoxx/Z0_NetSword"

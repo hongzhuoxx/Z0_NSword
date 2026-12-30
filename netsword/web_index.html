@@ -36,7 +36,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <body>
 <header>
   <div><h1>Z0_NetSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <small>v0.2.0 · 临时网页端</small>
+  <small>v0.2.1 · 临时网页端</small>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -46,6 +46,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
   <button onclick="showTab('tcp',this)">TCP/UDP</button>
   <button onclick="showTab('dns',this)">DNS/路由</button>
   <button onclick="showTab('wifi',this);loadWifi()">Wi-Fi 分析仪</button>
+  <button onclick="showTab('netcfg',this);loadNetcfg()">网络配置</button>
   <button onclick="showTab('serial',this);loadSerial()">串口通讯</button>
   <button onclick="showTab('modbus',this);loadModbus()">Modbus TCP</button>
   <button onclick="showTab('s7',this);loadS7()">西门子 S7</button>
@@ -290,6 +291,36 @@ tr.wifi-connected{background:#064e3b}
       <button class="btn sec" onclick="importS7Json()">导入JSON点位表</button>
       <button class="btn sec" onclick="exportS7Json()">导出JSON</button>
     </div>
+  </div>
+</section>
+<section id="tab-netcfg" class="hidden">
+  <div class="card">
+    <div class="row"><b>网卡与已保存网络</b><button class="btn sec" onclick="loadNetcfg()">刷新</button></div>
+    <div style="overflow-x:auto"><table>
+      <thead><tr><th>类型</th><th>名称</th><th>网卡</th><th>状态</th><th>模式</th><th>IP / 掩码</th><th>网关</th><th>DNS</th><th>操作</th></tr></thead>
+      <tbody id="ncBody"></tbody>
+    </table></div>
+    <div id="ncStatus" style="color:var(--mut);margin-top:6px"></div>
+  </div>
+  <div class="card" id="ncFormCard">
+    <div class="row"><b id="ncFormTitle">选择上方的网卡或网络进行配置</b></div>
+    <div class="row"><label>模式 <select id="ncMode" onchange="ncModeChanged()"><option value="auto">自动获取 (DHCP)</option><option value="manual">手动静态 (Static)</option></select></label></div>
+    <div class="row">
+      <label>IP 地址<br><input id="ncIp" placeholder="192.168.0.200"></label>
+      <label>子网掩码<br><input id="ncMask" placeholder="255.255.255.0 或 24"></label>
+      <label>默认网关 (可空)<br><input id="ncGw" placeholder="直连 PLC 可留空"></label>
+      <label>DNS (可空, 逗号分隔)<br><input id="ncDns" placeholder="223.5.5.5, 114.114.114.114" style="width:210px"></label>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="ncApply()">应用配置</button>
+      <button class="btn sec" onclick="ncDhcp()">一键恢复 DHCP</button>
+      <button class="btn sec" onclick="ncSavePreset()">保存为方案</button>
+    </div>
+    <pre id="ncOut">提示：修改当前正在使用的网络后，本机 IP 可能变化，此网页地址也会随之改变，请用新 IP 重新打开 :8089。</pre>
+  </div>
+  <div class="card">
+    <div class="row"><b>常用方案</b><small style="color:var(--mut)">与机身小屏共用</small></div>
+    <table><thead><tr><th>名称</th><th>内容</th><th>操作</th></tr></thead><tbody id="ncPresetBody"></tbody></table>
   </div>
 </section>
 </main>
@@ -587,6 +618,104 @@ function renderS7Table(){
 function writeS7Row(i){var p=S7_CFG.points[i];var v=prompt("写入 "+p.address+" ("+p.dtype+") 新值:");if(v!==null)writeS7Single(p,v);}
 function importS7Json(){var s=prompt("粘贴 S7 点位表 JSON 数组:");if(!s)return;try{var a=JSON.parse(s);if(Array.isArray(a)){S7_CFG.points=a;saveS7Cfg();}}catch(e){alert("JSON 格式错误");}}
 function exportS7Json(){prompt("复制 S7 点位表 JSON:",JSON.stringify(S7_CFG.points||[],null,2));}
+</script>
+<script>
+var NC={targets:[],presets:[],sel:null};
+function ncVisible(){return !document.getElementById("tab-netcfg").classList.contains("hidden");}
+async function loadNetcfg(){
+  try{var r=await fetch("/api/netconfig");var d=await r.json();NC.targets=d.targets||[];NC.presets=d.presets||[];
+    document.getElementById("ncStatus").textContent=d.ok?("共 "+NC.targets.length+" 项"):("读取失败: "+(d.error||""));
+    renderNetcfg();
+  }catch(e){document.getElementById("ncStatus").textContent="读取网络配置失败";}
+}
+function renderNetcfg(){
+  var h="";
+  NC.targets.forEach(function(t,i){
+    var ip=t.ip?(t.ip+(t.prefix!=null?("/"+t.prefix):"")):"—";
+    h+="<tr><td><span class='pill'>"+(t.kind==="device"?"网卡":"网络")+"</span></td><td>"+esc(t.name)+(t.kind==="device"?(" <small>"+esc(t.type_zh)+"</small>"):"")+"</td><td>"+esc(t.iface||"—")+"</td><td>"+esc(t.state_zh)+"</td><td>"+esc(t.mode_zh)+"</td><td>"+esc(ip)+(t.mask?("<br><small>"+esc(t.mask)+"</small>"):"")+"</td><td>"+esc(t.gateway||"—")+"</td><td>"+esc((t.dns||[]).join(", ")||"—")+"</td><td><button class='btn sec' onclick='ncSelect("+i+")'>配置</button>"+(t.kind==="profile"&&!t.active?" <button class='btn sec' onclick='ncUp("+i+")'>激活</button>":"")+"</td></tr>";
+  });
+  document.getElementById("ncBody").innerHTML=h||"<tr><td colspan='9'>没有可配置的网卡或网络</td></tr>";
+  var p="";
+  NC.presets.forEach(function(x,i){
+    p+="<tr><td>"+esc(x.name)+(x.builtin?" <span class='pill'>内置</span>":"")+"</td><td>"+esc(x.summary)+"</td><td><button class='btn sec' onclick='ncUsePreset("+i+")'>套用</button>"+(x.builtin?"":(" <button class='btn sec' onclick='ncDelPreset("+i+")'>删除</button>"))+"</td></tr>";
+  });
+  document.getElementById("ncPresetBody").innerHTML=p;
+}
+function ncModeChanged(){
+  var m=document.getElementById("ncMode").value==="manual";
+  ["ncIp","ncMask","ncGw"].forEach(function(id){document.getElementById(id).disabled=!m;});
+}
+function ncSelect(i){
+  var t=NC.targets[i];NC.sel=t;
+  document.getElementById("ncFormTitle").textContent="配置 "+(t.kind==="device"?"网卡 ":"网络 ")+t.name+(t.connection&&t.kind==="device"?(" ("+t.connection+")"):"");
+  var manual=t.mode==="manual";
+  document.getElementById("ncMode").value=manual?"manual":"auto";
+  document.getElementById("ncIp").value=manual?(t.cfg_ip||t.ip||""):(t.ip||"");
+  var pfx=manual?(t.cfg_prefix!=null?t.cfg_prefix:t.prefix):t.prefix;
+  document.getElementById("ncMask").value=pfx!=null?(t.mask||""):"";
+  document.getElementById("ncGw").value=manual?(t.cfg_gateway||""):(t.gateway||"");
+  document.getElementById("ncDns").value=manual?((t.cfg_dns||[]).join(", ")):(t.ignore_auto_dns?(t.cfg_dns||[]).join(", "):"");
+  ncModeChanged();
+  document.getElementById("ncFormCard").scrollIntoView({behavior:"smooth"});
+}
+function ncForm(){return {mode:document.getElementById("ncMode").value,ip:document.getElementById("ncIp").value.trim(),mask:document.getElementById("ncMask").value.trim(),gateway:document.getElementById("ncGw").value.trim(),dns:document.getElementById("ncDns").value.trim()};}
+function ncDescribe(t,f){
+  var s="目标: "+(t.kind==="device"?"网卡 ":"网络 ")+t.name+"\n模式: "+(f.mode==="manual"?"手动静态":"自动 DHCP")+"\n";
+  if(f.mode==="manual")s+="IP: "+f.ip+"  掩码: "+f.mask+"\n网关: "+(f.gateway||"(无)")+"\n";
+  s+="DNS: "+(f.dns||(f.mode==="manual"?"(无)":"(自动获取)"));
+  if(t.active)s+="\n\n注意: 该网络当前正在使用，修改后本机 IP 可能变化，此网页地址 (:8089) 也可能随之改变。";
+  return s;
+}
+async function ncPost(act,body){var r=await fetch("/api/netconfig/"+act,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return await r.json();}
+async function ncApply(){
+  if(!NC.sel){alert("请先在上方选择要配置的网卡或网络");return;}
+  var f=ncForm();var v=await ncPost("validate",f);
+  if(!v.ok){document.getElementById("ncOut").textContent="参数错误: "+v.error;return;}
+  if(!confirm("确认应用网络配置？\n\n"+ncDescribe(NC.sel,f)))return;
+  document.getElementById("ncOut").textContent="正在应用...";
+  var d=await ncPost("apply",Object.assign({id:NC.sel.id,activate:true},f));
+  document.getElementById("ncOut").textContent=d.ok?d.message:("失败: "+d.error);
+  setTimeout(loadNetcfg,1500);
+}
+async function ncDhcp(){
+  if(!NC.sel){alert("请先在上方选择要配置的网卡或网络");return;}
+  if(!confirm("确认将以下目标恢复为自动 DHCP？\n\n"+ncDescribe(NC.sel,{mode:"auto",dns:""})))return;
+  document.getElementById("ncOut").textContent="正在恢复 DHCP...";
+  var d=await ncPost("dhcp",{id:NC.sel.id});
+  document.getElementById("ncOut").textContent=d.ok?d.message:("失败: "+d.error);
+  setTimeout(loadNetcfg,1500);
+}
+async function ncUp(i){
+  var t=NC.targets[i];
+  if(!confirm("确认激活网络 "+t.name+" ？\n激活后本机 IP 可能变化，此网页地址也可能改变。"))return;
+  var d=await ncPost("up",{id:t.id});
+  document.getElementById("ncStatus").textContent=d.ok?d.message:("失败: "+d.error);
+  setTimeout(loadNetcfg,1500);
+}
+function ncUsePreset(i){
+  if(!NC.sel){alert("请先在上方选择要配置的网卡或网络，再套用方案");return;}
+  var x=NC.presets[i];
+  document.getElementById("ncMode").value=x.mode==="manual"?"manual":"auto";
+  document.getElementById("ncIp").value=x.ip||"";
+  document.getElementById("ncMask").value=x.prefix!=null?String(x.prefix):"";
+  document.getElementById("ncGw").value=x.gateway||"";
+  document.getElementById("ncDns").value=(x.dns||[]).join(", ");
+  ncModeChanged();
+  document.getElementById("ncOut").textContent="已套用方案「"+x.name+"」，确认无误后点击「应用配置」。";
+}
+async function ncSavePreset(){
+  var f=ncForm();
+  var name=prompt("方案名称", f.mode==="manual"?(f.ip+(f.mask?("/"+f.mask):"")):"自定义 DHCP");
+  if(!name)return;
+  var d=await ncPost("preset_save",Object.assign({name:name},f));
+  document.getElementById("ncOut").textContent=d.ok?d.message:("保存失败: "+d.error);
+  if(d.presets){NC.presets=d.presets;renderNetcfg();}
+}
+async function ncDelPreset(i){
+  var x=NC.presets[i];if(!confirm("删除方案「"+x.name+"」？"))return;
+  var d=await ncPost("preset_delete",{name:x.name});
+  if(d.presets){NC.presets=d.presets;renderNetcfg();}
+}
 </script>
 </body>
 </html>

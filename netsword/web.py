@@ -55,6 +55,7 @@ class EphemeralWebServer:
         self.running = False
         self.wifi: Any = None
         self.serial_mgr: SerialManager | None = None
+        self.netcfg: Any = None
 
     def start(self) -> bool:
         parent = self
@@ -125,6 +126,14 @@ class EphemeralWebServer:
                         "config": parent.store.get_serial(),
                         "baud_rates": BAUD_RATES,
                     })
+                    return
+                if parsed.path == "/api/netconfig":
+                    if parent.netcfg is None:
+                        self._send_json({"ok": False, "error": "网络配置模块不可用", "targets": []})
+                        return
+                    res = parent.netcfg.list_targets()
+                    res["presets"] = parent.netcfg.list_presets()
+                    self._send_json(res)
                     return
                 if parsed.path == "/api/export":
                     fmt = "csv" if "fmt=csv" in (parsed.query or "") else "json"
@@ -326,6 +335,41 @@ class EphemeralWebServer:
                     if parent.serial_mgr:
                         parent.serial_mgr.clear_logs()
                     self._send_json({"ok": True, "status": parent.serial_mgr.status() if parent.serial_mgr else {}})
+                    return
+                if parsed.path.startswith("/api/netconfig/"):
+                    nc = parent.netcfg
+                    if nc is None:
+                        self._send_json({"ok": False, "error": "网络配置模块不可用"})
+                        return
+                    act = parsed.path[len("/api/netconfig/"):]
+                    tid = str(body.get("id", ""))
+                    cfg = {k: body.get(k, "") for k in ("mode", "ip", "mask", "gateway", "dns")}
+                    if act == "validate":
+                        from .netconfig import ConfigError, validate_config, prefix_to_mask
+                        try:
+                            n = validate_config(cfg)
+                            if n["prefix"] is not None:
+                                n["mask"] = prefix_to_mask(n["prefix"])
+                            self._send_json({"ok": True, "config": n})
+                        except ConfigError as e:
+                            self._send_json({"ok": False, "error": str(e)})
+                        return
+                    if act == "apply":
+                        self._send_json(nc.apply(tid, cfg, activate=bool(body.get("activate", True))))
+                        return
+                    if act == "dhcp":
+                        self._send_json(nc.restore_dhcp(tid))
+                        return
+                    if act == "up":
+                        self._send_json(nc.activate(tid))
+                        return
+                    if act == "preset_save":
+                        self._send_json(nc.save_preset(str(body.get("name", "")), cfg))
+                        return
+                    if act == "preset_delete":
+                        self._send_json(nc.delete_preset(str(body.get("name", ""))))
+                        return
+                    self.send_error(404)
                     return
                 if parsed.path == "/api/serial/quick_cmds":
                     saved = parent.store.save_serial({"quick_cmds": body.get("quick_cmds", [])})

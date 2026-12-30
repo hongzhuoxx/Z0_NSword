@@ -1,4 +1,4 @@
-"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NetSword (网剑) v0.2.0."""
+"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NetSword (网剑) v0.2.1."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .discovery import CATEGORIES, CATEGORY_SHORT, scan_lan
 from .fb import Framebuffer
 from .input import KeyboardInput
 from .netinfo import get_primary_ip, list_interfaces
+from .netconfig_ui import NetConfigUIMixin
 from .plc_ui import PlcUIMixin
 from .serial_ui import SerialUIMixin
 from .storage import Store
@@ -73,6 +74,7 @@ MENU_CATEGORIES: list[tuple[str, list[tuple[str, str, str, str]]]] = [
     ("网络侦测", [
         ("lan", "局域网侦测", "设备扫描 · 厂商识别 · 变更记录", "LAN"),
         ("wifi", "Wi-Fi 分析仪", "周边热点 · 信道拥挤 · 实时信号", "WiFi"),
+        ("netconfig", "网络配置", "IP · 掩码 · 网关 · DNS · 常用方案", "NET"),
     ]),
     ("网络诊断", [
         ("ping", "Ping 测试", "ICMP/TCP 连续延迟与波形", "PING"),
@@ -96,6 +98,7 @@ SCREEN_TITLES: dict[str, str] = {
     "lan": "局域网侦测",
     "lan_detail": "设备详情",
     "wifi": "Wi-Fi 分析仪",
+    "netconfig": "网络配置",
     "ping": "Ping 测试",
     "port": "端口扫描",
     "trace": "路由追踪",
@@ -160,7 +163,7 @@ def pill(
     return w
 
 
-class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
+class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
     def __init__(self, preview: bool = False, web_port: int = 8089) -> None:
         self.fonts = FontPack()
         self.preview = preview
@@ -249,6 +252,7 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
         # PLC (Modbus TCP + Siemens S7) & Serial state
         self._init_plc_state()
         self._init_serial_state()
+        self._init_netconfig_state()
 
         # Inline text editor overlay
         self.edit_active = False
@@ -273,6 +277,7 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
         )
         self.web_srv.wifi = self.wifi
         self.web_srv.serial_mgr = self.serial_mgr
+        self.web_srv.netcfg = self.nc_mgr
 
         if not preview:
             self.refresh_interfaces()
@@ -298,6 +303,8 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
                 self.wifi.activate()
         elif screen == "serial" and not self.preview:
             self._refresh_serial_ports()
+        elif screen == "netconfig":
+            self.nc_enter()
 
     def pop_screen(self) -> bool:
         """Pop one step back. Returns True if popped, False if already on Main Menu."""
@@ -394,7 +401,8 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
     # ------------------------------------------------------------------
     # Inline text editor
     # ------------------------------------------------------------------
-    def open_editor(self, label: str, initial: str, hist: str | list[str], cb: Callable[[str], None]) -> None:
+    def open_editor(self, label: str, initial: str, hist: str | list[str], cb: Callable[[str], None], allow_empty: bool = False) -> None:
+        self.edit_allow_empty = allow_empty
         self.edit_active = True
         self.edit_label = label
         self.edit_buf = initial
@@ -419,7 +427,7 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
             txt = self.edit_buf.strip()
             cb = self.edit_cb
             self.edit_active = False
-            if cb and txt:
+            if cb and (txt or getattr(self, "edit_allow_empty", False)):
                 cb(txt)
             return True
         if val == "BACKSPACE":
@@ -453,7 +461,7 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
             if key in ("ESC", "ESC_SHORT", "BACK"):
                 self.confirm_active = False
                 self.confirm_cb = None
-                self.toast("已取消写入")
+                self.toast("已取消")
             elif key == "ENTER":
                 cb = self.confirm_cb
                 self.confirm_active = False
@@ -465,6 +473,8 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
         # Short-press Esc: pop one step back everywhere
         if key in ("ESC", "ESC_SHORT"):
             if self.wifi_leave_detail():
+                return True
+            if self.netconfig_leave_subview():
                 return True
             self.pop_screen()
             return True
@@ -497,6 +507,8 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
             self._key_modbus(key)
         elif screen == "s7":
             self._key_s7(key)
+        elif screen == "netconfig":
+            self._key_netconfig(key)
         return True
 
     def _key_menu(self, key: str) -> None:
@@ -867,6 +879,8 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
                 self._draw_modbus(draw)
             elif screen == "s7":
                 self._draw_s7(draw)
+            elif screen == "netconfig":
+                self._draw_netconfig(draw)
             self._draw_footer(draw, self._footer_for(screen))
 
         if self.edit_active:
@@ -1013,6 +1027,8 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin):
             if self.s7_view == 0:
                 return "Enter读 R轮询 W写 L锁 I:IP M型 N增 Esc"
             return "Enter读 W写 A地址 T型 M型 G槽 L锁 Esc"
+        if screen == "netconfig":
+            return self._nc_footer()
         return "Esc返回  长按Esc退出"
 
     def _draw_footer(self, draw: ImageDraw.ImageDraw, hint: str) -> None:
@@ -1556,6 +1572,27 @@ def render_previews(out_dir: str) -> None:
     ui.mb_view = 0
     ui.mb_pt_idx = 2
     ui.render().save(out / "11_modbus_tcp.png")
+
+    # 13. Network config: target list
+    ui.nav_stack = ["menu", "netconfig"]
+    ui.nc_enter()
+    ui.nc_idx = 1
+    ui.render().save(out / "13_netconfig_list.png")
+
+    # 14. Network config: editor (static, PLC direct)
+    ui._nc_open_editor_for(ui.nc_targets[1])
+    ui.nc_row = 2
+    ui.render().save(out / "14_netconfig_editor.png")
+
+    # 15. Network config: apply confirmation
+    ui._nc_confirm_apply()
+    ui.render().save(out / "15_netconfig_confirm.png")
+    ui.confirm_active = False
+
+    # 16. Network config: presets
+    ui._nc_open_presets()
+    ui.nc_preset_idx = 1
+    ui.render().save(out / "16_netconfig_presets.png")
 
     # 12. Siemens S7
     ui.nav_stack = ["menu", "s7"]
