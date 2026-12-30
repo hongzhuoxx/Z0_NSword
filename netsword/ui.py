@@ -1,4 +1,4 @@
-"""Polished 320x170 native LCD UI for Z0_NetSword (网络侦探) on Cardputer Zero."""
+"""Polished 320x170 native LCD UI for Z0_NetSword (网剑) on Cardputer Zero."""
 
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ from .tools import (
     scan_ports,
 )
 from .web import EphemeralWebServer
+from .wifi import WifiAnalyzer
+from .wifi_ui import WifiUIMixin
 
 W, H = 320, 170
 
@@ -73,6 +75,7 @@ TOOL_MENU = [
     ("4", "HTTP 请求工具", "GET/POST/HEAD 耗时拆分与TLS证书"),
     ("5", "DNS 查询", "A/AAAA/CNAME/MX/TXT/PTR 解析"),
     ("6", "路由追踪", "无root逐跳追踪延迟"),
+    ("7", "Wi-Fi 分析仪", "附近热点 / 信道拥挤度 / 实时信号"),
 ]
 
 
@@ -103,12 +106,14 @@ class FontPack:
             self.body = ImageFont.truetype(path, 11)
             self.small = ImageFont.truetype(path, 10)
             self.tiny = ImageFont.truetype(path, 9)
+            self.big = ImageFont.truetype(path, 17)
         else:
             d = ImageFont.load_default()
             self.title = d
             self.body = d
             self.small = d
             self.tiny = d
+            self.big = d
 
 
 def trunc(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int) -> str:
@@ -143,7 +148,7 @@ def pill(
     return w
 
 
-class NetSwordUI:
+class NetSwordUI(WifiUIMixin):
     def __init__(self, preview: bool = False, web_port: int = 8089) -> None:
         self.fonts = FontPack()
         self.preview = preview
@@ -171,7 +176,14 @@ class NetSwordUI:
 
         # Tools tab
         self.tool_menu_idx = 0
-        self.active_tool: int | None = None  # 0..5
+        self.active_tool: int | None = None  # 0..6
+        self.wifi_view = 0
+        self.wifi_idx = 0
+        self.wifi_sort = "signal"
+        self.wifi_band = "2.4 GHz"
+        self.wifi_detail = False
+        self.wifi_selected: dict[str, Any] = {}
+        self.wifi = WifiAnalyzer(view_active=lambda: self.tab == 2 and self.active_tool == 6)
 
         # Tool 0: Ping
         self.ping_target = (self.store.get_history("ping") or ["192.168.1.1"])[0]
@@ -245,6 +257,8 @@ class NetSwordUI:
             tcp_mgr=self.tcp_mgr,
             port=self.web_port,
         )
+
+        self.web_srv.wifi = self.wifi
 
         if not preview:
             self.refresh_interfaces()
@@ -376,6 +390,8 @@ class NetSwordUI:
 
         # Global ESC behavior: close detail/subtool first, exit only from top-level
         if key == "ESC":
+            if self.wifi_leave_detail():
+                return True
             if self.tab == 1 and self.detail_open:
                 self.detail_open = False
                 return True
@@ -464,15 +480,18 @@ class NetSwordUI:
 
     def _key_tools(self, key: str) -> None:
         if self.active_tool is None:
-            if key in ("1", "2", "3", "4", "5", "6"):
-                self.active_tool = int(key) - 1
+            if key in ("1", "2", "3", "4", "5", "6", "7"):
+                self._open_tool(int(key) - 1)
                 return
             if key == "UP":
                 self.tool_menu_idx = (self.tool_menu_idx - 1) % len(TOOL_MENU)
             elif key == "DOWN":
                 self.tool_menu_idx = (self.tool_menu_idx + 1) % len(TOOL_MENU)
             elif key == "ENTER":
-                self.active_tool = self.tool_menu_idx
+                self._open_tool(self.tool_menu_idx)
+            return
+
+        if self.active_tool == 6 and self._key_wifi(key):
             return
 
         if key == "BACK":
@@ -729,7 +748,8 @@ class NetSwordUI:
         draw.rectangle((0, 0, W, 18), fill=HEADER_BG)
         draw.line((0, 18, W, 18), fill=BORDER)
         draw.text((6, 2), APP_NAME, font=self.fonts.title, fill=ACCENT)
-        draw.text((84, 3), APP_DISPLAY_ZH, font=self.fonts.small, fill=MUTED)
+        title_w = draw.textlength(APP_NAME, font=self.fonts.title)
+        draw.text((6 + title_w + 8, 3), APP_DISPLAY_ZH, font=self.fonts.small, fill=MUTED)
         if self.scan_running:
             pill(draw, 226, 2, f"扫描 {int(self.scan_progress*100)}%", self.fonts.tiny, ACCENT_BG, ACCENT, px=5, h=13)
         elif self.web_srv.running or self.preview:
@@ -895,14 +915,14 @@ class NetSwordUI:
         draw.text((12, 134), "[P]Ping   [O]端口扫描   [H]HTTP   [Esc]返回", font=self.fonts.small, fill=ACCENT)
 
     def _draw_tool_menu(self, draw: ImageDraw.ImageDraw) -> None:
-        y = 22
+        y = 21
         for i, (num, title, desc) in enumerate(TOOL_MENU):
             sel = i == self.tool_menu_idx
-            draw.rounded_rectangle((6, y, W - 6, y + 19), radius=4, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
-            pill(draw, 10, y + 3, num, self.fonts.tiny, ACCENT if sel else SLATE_BG, (10, 12, 18) if sel else ACCENT, px=5, h=13)
-            draw.text((32, y + 3), title, font=self.fonts.body, fill=TEXT)
-            draw.text((136, y + 4), trunc(draw, desc, self.fonts.tiny, W - 146), font=self.fonts.tiny, fill=MUTED)
-            y += 21
+            draw.rounded_rectangle((6, y, W - 6, y + 16), radius=3, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
+            pill(draw, 10, y + 2, num, self.fonts.tiny, ACCENT if sel else SLATE_BG, (10, 12, 18) if sel else ACCENT, px=5, h=12)
+            draw.text((32, y + 1), title, font=self.fonts.small, fill=TEXT)
+            draw.text((136, y + 2), trunc(draw, desc, self.fonts.tiny, W - 146), font=self.fonts.tiny, fill=MUTED)
+            y += 18
 
     def _draw_active_tool(self, draw: ImageDraw.ImageDraw, t: int) -> None:
         if t == 0:
@@ -917,6 +937,8 @@ class NetSwordUI:
             self._draw_tool_dns(draw)
         elif t == 5:
             self._draw_tool_trace(draw)
+        elif t == 6:
+            self._draw_wifi(draw)
 
     def _draw_tool_ping(self, draw: ImageDraw.ImageDraw) -> None:
         st = self.ping_sess.stats() if self.ping_sess else {
@@ -1191,7 +1213,7 @@ class NetSwordUI:
             "ok": True, "status": 200, "reason": "OK", "body_bytes": 318,
             "timings": {"dns_ms": 6.2, "connect_ms": 14.5, "tls_ms": 29.1, "ttfb_ms": 48.3, "total_ms": 98.1},
             "cert": {"issuer": "Amazon / DigiCert", "days_left": 142},
-            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.0"\n  }\n}',
+            "body_preview": '{\n  "args": {},\n  "headers": {\n    "Host": "httpbin.org",\n    "User-Agent": "Z0_NetSword/0.1.1"\n  }\n}',
         }
 
     def run(self) -> None:
@@ -1215,6 +1237,7 @@ class NetSwordUI:
             self._scan_cancel.set()
             if self.ping_sess and self.ping_sess.running:
                 self.ping_sess.stop()
+            self.wifi.close()
             self.tcp_mgr.close_all()
             self.web_srv.stop()
             kb.close()
@@ -1253,10 +1276,21 @@ def render_previews(out_dir: str) -> None:
     ui.active_tool = None
     ui.tab = 3
     ui.render().save(out / "07_records.png")
+    # 8-10. Wi-Fi analyzer
+    ui.load_wifi_sample()
+    ui.tab = 2
+    ui.active_tool = 6
+    ui.wifi_view = 0
+    ui.render().save(out / "08_wifi_analyzer.png")
+    ui.wifi_view = 1
+    ui.wifi_band = "2.4 GHz"
+    ui.render().save(out / "09_wifi_channels.png")
+    ui.wifi_view = 2
+    ui.render().save(out / "10_wifi_signal.png")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Z0_NetSword (网络侦探) UI")
+    ap = argparse.ArgumentParser(description="Z0_NetSword (网剑) UI")
     ap.add_argument("--preview-dir", default="", help="Render 320x170 preview PNGs to directory and exit")
     ap.add_argument("--web-port", type=int, default=int(os.environ.get("NETSWORD_WEB_PORT", "8089")))
     args = ap.parse_args()

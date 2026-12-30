@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Z0_NetSword 网络侦探</title>
+<title>Z0_NetSword 网剑</title>
 <style>
 :root{--bg:#0d111a;--card:#151c2c;--line:#26324d;--acc:#f97316;--red:#ef4444;--ok:#10b981;--txt:#f1f5f9;--mut:#94a3b8}
 *{box-sizing:border-box}
@@ -35,8 +35,8 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 </head>
 <body>
 <header>
-  <div><h1>Z0_NetSword 网络侦探</h1><small id="netMeta">加载中...</small></div>
-  <small>v0.1.0 · 临时网页端</small>
+  <div><h1>Z0_NetSword 网剑</h1><small id="netMeta">加载中...</small></div>
+  <small>v0.1.1 · 临时网页端</small>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -45,6 +45,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
   <button onclick="showTab('http',this)">HTTP工具</button>
   <button onclick="showTab('tcp',this)">TCP/UDP</button>
   <button onclick="showTab('dns',this)">DNS/路由</button>
+  <button onclick="showTab('wifi',this);loadWifi()">Wi-Fi 分析仪</button>
 </nav>
 <main>
 <section id="tab-devices">
@@ -152,6 +153,41 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
     <pre id="traceOut">等待追踪...</pre>
   </div>
 </section>
+
+<section id="tab-wifi" class="hidden">
+  <div class="card">
+    <div class="row">
+      <b>实时信号：已连接的 Wi-Fi</b>
+    </div>
+    <div id="wifiLive">读取中...</div>
+    <svg id="wifiSpark" viewBox="0 0 600 110" style="width:100%;height:110px;background:#0a0f18;border-radius:6px;margin-top:8px" aria-label="实时信号曲线"></svg>
+  </div>
+  <div class="card">
+    <div class="row">
+      <button class="btn" onclick="scanWifi()">重新扫描</button>
+      <select id="wifiSort" onchange="renderWifi()"><option value="signal">按信号排序</option><option value="channel">按信道排序</option></select>
+      <select id="wifiBand" onchange="renderWifi()"><option value="">全部频段</option><option>2.4 GHz</option><option>5 GHz</option></select>
+    </div>
+    <div id="wifiStatus" style="color:var(--mut);font-size:12px;margin-bottom:8px"></div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>SSID</th><th>BSSID / 厂商</th><th>信道 / 频段</th><th>信号</th><th>安全</th></tr></thead>
+        <tbody id="wifiBody"></tbody>
+      </table>
+    </div>
+    <small style="color:var(--mut)">≈ 表示根据 NetworkManager 信号百分比估算的 dBm。扫描不会断开当前 Wi-Fi。</small>
+  </div>
+  <div class="card"><h3 style="margin-top:0">信道拥挤度</h3><div id="wifiChannels"></div></div>
+</section>
+<style>
+.wifi-chart{display:flex;align-items:flex-end;gap:3px;height:135px;overflow-x:auto;padding:6px 0;border-bottom:1px solid var(--line);margin:6px 0 12px}
+.wifi-col{flex:1;min-width:23px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:11px}
+.wifi-bar{width:75%;max-width:28px;background:var(--acc);border-radius:3px 3px 0}
+.wifi-bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;margin-right:6px;vertical-align:middle}
+.wifi-bars i{display:inline-block;width:3px;background:var(--acc)}
+.wifi-bars i.off{background:var(--line)}
+tr.wifi-connected{background:#064e3b}
+</style>
 </main>
 <script>
 var STATE={devices:[],ifaces:[],scan_running:false,scan_msg:"",http_favorites:[]};
@@ -236,6 +272,74 @@ fetch("/api/meta").then(function(r){return r.json();}).then(function(m){
 });
 loadState();
 setInterval(function(){if(STATE.scan_running)loadState();},1500);
+
+var WIFI=null, wifiBusy=false;
+function escW(s){return esc(s).replace(/"/g,"&quot;").replace(/'/g,"&#39;");}
+function wifiColor(p){return p>=60?"#10b981":(p>=35?"#f59e0b":"#ef4444");}
+function wifiBars(p){var n=p<=0?0:(p<25?1:(p<50?2:(p<75?3:4)));var h="";for(var i=0;i<4;i++)h+="<i class='"+(i<n?"":"off")+"' style='height:"+(4+i*3)+"px;"+(i<n?"background:"+wifiColor(p):"")+"'></i>";return "<span class='wifi-bars'>"+h+"</span>";}
+function wifiDbm(d,e){return d==null?"--":(e?"≈":"")+d+" dBm";}
+function wifiVisible(){return !document.getElementById("tab-wifi").classList.contains("hidden");}
+async function loadWifi(){
+ if(wifiBusy)return;
+ wifiBusy=true;
+ try{var r=await fetch("/api/wifi");WIFI=await r.json();renderWifi();}catch(e){document.getElementById("wifiStatus").textContent="读取 Wi-Fi 状态失败";}
+ finally{wifiBusy=false;}
+}
+async function scanWifi(){
+ await fetch("/api/wifi/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+ loadWifi();
+}
+function renderWifi(){
+ if(!WIFI)return;
+ var st=WIFI, live=st.live||{};
+ var hist=st.history||[];
+ var vals=hist.filter(function(h){return h.dbm!=null;}).map(function(h){return h.dbm;});
+ var lv=document.getElementById("wifiLive");
+ var svg=document.getElementById("wifiSpark");
+ if(live.connected){
+   lv.innerHTML=wifiBars(live.signal||0)+"<b>"+escW(live.ssid)+"</b> · <b style='font-size:20px;color:"+wifiColor(live.signal||0)+"'>"+wifiDbm(live.dbm,live.estimated)+"</b> · "+escW(live.signal)+"%"+
+   "<br><small>信道 "+escW(live.channel)+" · "+escW(live.band)+" · "+escW(live.bssid)+" "+escW(live.vendor||((st.aps||[]).find(function(a){return a.bssid===live.bssid;})||{}).vendor)+"</small>"+
+   (vals.length?"<br><small>最低 "+Math.min.apply(null,vals)+" / 平均 "+Math.round(vals.reduce(function(a,b){return a+b;},0)/vals.length)+" / 最高 "+Math.max.apply(null,vals)+" dBm</small>":"");
+   var pts=hist.map(function(h,i){if(h.dbm==null)return "";var x=35+i*555/Math.max(1,hist.length-1);var v=Math.max(-100,Math.min(-30,h.dbm));var y=102-(v+100)/70*92;return x.toFixed(1)+","+y.toFixed(1);}).filter(Boolean);
+   svg.innerHTML="<text x='2' y='13' fill='#94a3b8' font-size='10'>-30</text><text x='2' y='105' fill='#94a3b8' font-size='10'>-100</text>"+
+     (pts.length>1?"<polyline points='"+pts.join(" ")+"' fill='none' stroke='#10b981' stroke-width='2'/>":(pts.length?"<circle cx='"+pts[0].split(",")[0]+"' cy='"+pts[0].split(",")[1]+"' r='3' fill='#10b981'/>":""));
+ }else{
+   lv.textContent=live.message||"当前未连接 Wi-Fi";svg.innerHTML="";
+ }
+ document.getElementById("wifiStatus").textContent=(st.status||"")+(st.updated?" · 更新于 "+st.updated:"")+(st.iface?" · "+st.iface:"");
+ var mode=document.getElementById("wifiSort").value, filter=document.getElementById("wifiBand").value;
+ var bands={"2.4 GHz":0,"5 GHz":1,"6 GHz":2};
+ var aps=(st.aps||[]).filter(function(a){return !filter||a.band===filter;});
+ aps.sort(function(a,b){
+   if(mode==="channel")return ((bands[a.band]||0)-(bands[b.band]||0))||(a.channel-b.channel)||(b.signal-a.signal);
+   return (b.signal-a.signal)||(a.channel-b.channel);
+ });
+ document.getElementById("wifiBody").innerHTML=aps.map(function(a){
+   return "<tr class='"+(a.connected?"wifi-connected":"")+"'><td><b>"+escW(a.ssid)+"</b>"+(a.connected?" <span class='pill' style='background:#065f46'>已连接</span>":"")+"</td>"+
+   "<td><code>"+escW(a.bssid)+"</code><br><small>"+escW(a.vendor)+"</small></td>"+
+   "<td>CH "+escW(a.channel)+"<br><small>"+escW(a.band)+"</small></td>"+
+   "<td style='white-space:nowrap'>"+wifiBars(a.signal)+wifiDbm(a.dbm,a.dbm_estimated)+" / "+a.signal+"%</td>"+
+   "<td style='"+(a.open?"color:#f87171":"")+"'>"+escW(a.security)+"</td></tr>";
+ }).join("")||"<tr><td colspan='5' style='color:var(--mut)'>"+(st.scanning?"正在扫描...":"暂无 Wi-Fi 网络")+"</td></tr>";
+ var chHtml="";
+ ["2.4 GHz","5 GHz"].forEach(function(b){
+   if(filter&&filter!==b)return;
+   var c=(st.congestion||{})[b];if(!c)return;
+   var ready=st.scanned&&st.updated;
+   chHtml+="<h4 style='margin:12px 0 4px'>"+b+" · "+(ready?"<span style='color:#10b981'>推荐信道 "+c.recommended+"</span>":"等待扫描结果")+" · "+c.ap_count+" 个热点</h4>";
+   if(!ready)return;
+   var max=Math.max.apply(null,[1].concat(c.channels.map(function(x){return x.score;})));
+   chHtml+="<div class='wifi-chart'>"+c.channels.map(function(x){
+     var current=live.connected&&live.band===b&&live.channel===x.channel;
+     var col=x.channel===c.recommended?"#10b981":(current?"#38bdf8":"#f97316");
+     var h=x.score>0?Math.max(3,Math.round(x.score/max*90)):0;
+     return "<div class='wifi-col' title='信道 "+x.channel+"："+x.count+" 个热点，拥挤度 "+x.score+(x.dfs?"（DFS）":"")+"'><span>"+(x.count||"")+"</span><div class='wifi-bar' style='height:"+h+"px;background:"+col+"'></div><span style='color:"+(x.channel===c.recommended||current?col:"#94a3b8")+"'>"+x.channel+"</span></div>";
+   }).join("")+"</div>";
+ });
+ chHtml+="<small style='color:var(--mut)'>柱高表示拥挤程度，柱上方数字为该信道热点数；绿色为推荐信道，蓝色为当前信道。2.4 GHz 推荐范围 1/6/11，5 GHz 推荐非 DFS 信道。</small>";
+ document.getElementById("wifiChannels").innerHTML=chHtml;
+}
+setInterval(function(){if(wifiVisible())loadWifi();},1000);
 </script>
 </body>
 </html>

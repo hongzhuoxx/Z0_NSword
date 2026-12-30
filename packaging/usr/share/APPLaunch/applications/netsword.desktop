@@ -1,5 +1,7 @@
 [Desktop Entry]
 Name=Z0_NetSword
+Name[zh_CN]=网剑 Z0_NetSword
+Comment=网剑 - 局域网设备识别与非root网络工具箱
 Exec=/usr/share/APPLaunch/bin/NetSword
 Terminal=false
 Icon=share/images/netsword.png

@@ -31,7 +31,7 @@ NAV_MAP = {
     KEY_ENTER: "ENTER", KEY_KPENTER: "ENTER",
     KEY_ESC: "ESC", KEY_BACKSPACE: "BACK",
     KEY_SPACE: "SPACE", KEY_TAB: "TAB",
-    KEY_1: "1", KEY_2: "2", KEY_3: "3", KEY_4: "4", KEY_5: "5", KEY_6: "6",
+    KEY_1: "1", KEY_2: "2", KEY_3: "3", KEY_4: "4", KEY_5: "5", KEY_6: "6", KEY_7: "7",
     KEY_R: "R", KEY_P: "P", KEY_O: "O", KEY_H: "H", KEY_I: "I",
     KEY_S: "S", KEY_T: "T", KEY_E: "E", KEY_M: "M", KEY_D: "D", KEY_A: "A",
 }

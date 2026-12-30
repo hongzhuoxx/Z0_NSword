@@ -50,6 +50,7 @@ class EphemeralWebServer:
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.running = False
+        self.wifi: Any = None
 
     def start(self) -> bool:
         parent = self
@@ -99,6 +100,13 @@ class EphemeralWebServer:
                     st["http_favorites"] = parent.store.get_http_favorites()
                     self._send_json(st)
                     return
+                if parsed.path == "/api/wifi":
+                    if parent.wifi is None:
+                        self._send_json({"error": "Wi-Fi 分析仪不可用"}, status=404)
+                        return
+                    parent.wifi.activate(web=True)
+                    self._send_json(parent.wifi.snapshot())
+                    return
                 if parsed.path == "/api/export":
                     fmt = "csv" if "fmt=csv" in (parsed.query or "") else "json"
                     path = parent.store.export_scan(fmt=fmt)
@@ -116,6 +124,12 @@ class EphemeralWebServer:
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
                 body = self._read_json()
+                if parsed.path == "/api/wifi/scan":
+                    if parent.wifi is None:
+                        self._send_json({"ok": False}, status=404)
+                        return
+                    self._send_json({"ok": parent.wifi.start_scan()})
+                    return
                 if parsed.path == "/api/scan":
                     parent.trigger_scan_cb(int(body.get("iface_idx", 0)))
                     self._send_json({"ok": True})

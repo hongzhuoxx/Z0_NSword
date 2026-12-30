@@ -1,4 +1,4 @@
-# Z0_NetSword（网络侦探）
+# Z0_NetSword（网剑）
 
 专为 **M5Stack Cardputer Zero**（320×170 LCD + 实体小键盘，Debian 13 arm64）设计的**纯非 root** 局域网设备探测与全能网络工具箱。
 
@@ -13,16 +13,17 @@ A pure **non-root** LAN device detector & network toolbox built for **M5Stack Ca
   - 并行发起 **mDNS/Bonjour**、**SSDP/UPnP**、**NetBIOS** 与反向 DNS 查询 + 内置离线 MAC 厂商库（OUI）+ 随机隐私 MAC 识别；
   - 自动分类：**路由器/网关、电脑、手机/平板、IoT、摄像头、NAS/服务器、打印机、未知**，并给出分类依据；
   - **新增/陌生设备高亮**（红色 `NEW` 标签），与上次扫描自动对比新增与离线设备。
-- **6 合 1 网络工具箱 / 6-in-1 Network Toolbox**：
+- **7 合 1 网络工具箱 / 7-in-1 Network Toolbox**：
   1. **Ping**：ICMP / TCP-Ping 切换、实时延迟曲线（Sparkline）、丢包率、最小/平均/最大延迟与抖动、持续 Ping；
   2. **端口测试**：单端口、端口范围、预设组（常用/网页/远程/文件共享/摄像头/IoT），并发 TCP 探测 + 服务名 + Banner 抓取；
   3. **TCP / UDP 工具**：TCP 客户端、TCP 监听服务（端口 ≥1024）、UDP 收发与监听，支持文本/HEX 与 CRLF；
   4. **HTTP 工具**：GET/POST/HEAD、请求头与正文、耗时拆分（DNS / TCP连接 / TLS / TTFB / 总耗时）、JSON 自动排版、HTTPS 证书签发方与剩余天数、历史与收藏；
   5. **DNS 查询**：A / AAAA / CNAME / MX / TXT / PTR，支持切换系统/阿里/腾讯/Cloudflare/Google DNS；
   6. **路由追踪**：无 root 逐跳追踪（优先系统 `tracepath`/`traceroute`，内置纯 Python `IP_RECVERR` UDP 路由追踪回退）。
+  7. **Wi-Fi 分析仪 / Wi-Fi Analyzer**：列出附近 2.4/5 GHz 热点的 SSID、BSSID、厂商、信道、信号和加密方式，支持按信号或信道排序并高亮当前连接；显示 2.4/5 GHz 信道拥挤度和推荐信道，实时显示已连接热点的信号曲线，帮助寻找信号盲区；手机网页端也可使用。扫描不会断开当前 Wi-Fi。 通过 NetworkManager 扫描，无重新扫描权限时使用缓存；带 ≈ 的 dBm 为根据信号百分比的估算值。
 - **临时手机网页端（`:8089`）/ Ephemeral Mobile Web UI**：
   - 仅在应用打开时运行，退出自动关闭；
-  - 无外部 CDN，手机/电脑浏览器访问 `http://<设备IP>:8089` 即可查看可排序设备大表、编辑设备备注、导出 CSV/JSON，以及填写长网址与 POST 正文并在 Zero 上执行。
+  - 无外部 CDN，手机/电脑浏览器访问 `http://<设备IP>:8089` 即可查看可排序设备大表、编辑设备备注、导出 CSV/JSON，填写长网址与 POST 正文并在 Zero 上执行，以及使用 Wi-Fi 分析仪。
 
 ## 键盘快捷键 / Keybindings
 
@@ -36,6 +37,9 @@ A pure **non-root** LAN device detector & network toolbox built for **M5Stack Ca
 | **设备页** `S` / `Tab` | 切换分类筛选（全部 / 新增 / 各类设备） |
 | **设备详情** `P` / `O` / `H` | 一键带入当前设备 IP 跳转到 Ping / 端口测试 / HTTP |
 | **工具页** `E` / `M` / `S` | `E` 编辑目标/URL；`M` 切换模式/方法/类型；`S` 切换预设/收藏/DNS源 |
+| **工具页** `7` | 打开 Wi-Fi 分析仪 |
+| **Wi-Fi 分析仪** `Z`/`C`、`Tab`、`1`–`3` | 切换热点列表 / 信道分布 / 实时信号 |
+| **Wi-Fi 分析仪** `S` / `R` / `M` / `Enter` | `S` 按信号或信道排序；`R` 重新扫描；`M` 切换 2.4/5 GHz；`Enter` 查看热点详情或重置实时曲线 |
 | **文本输入弹窗** `↑` / `↓` | 调出该工具的历史输入记录 |
 | **记录页** `E` / `S` | `E` 导出 JSON；`S` 导出 CSV（保存至 `~/netsword-exports/`） |
 

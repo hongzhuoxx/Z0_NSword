@@ -1,12 +1,12 @@
 Package: netsword
-Version: 0.1.0
+Version: 0.1.1
 Section: net
 Priority: optional
 Architecture: arm64
 Maintainer: 卓哥 <hongzhuoxx@users.noreply.github.com>
 Depends: python3, iproute2, iputils-ping
-Recommends: python3-pil, iputils-tracepath, fonts-noto-cjk
-Description: Z0_NetSword (网络侦探) - LAN Detective & Network Toolbox for Cardputer Zero
+Recommends: python3-pil, iputils-tracepath, fonts-noto-cjk, network-manager, iw
+Description: Z0_NetSword (网剑) - LAN Detective & Network Toolbox for Cardputer Zero
  Pure non-root 320x170 LCD + keyboard LAN device scanner and network toolbox
  for M5Stack Cardputer Zero: multi-signal device discovery & classification,
  Ping with live sparkline, Port Test, TCP/UDP client & listener, HTTP tester
