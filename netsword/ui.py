@@ -1,4 +1,4 @@
-"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NetSword (网剑) v0.2.1."""
+"""Polished 320x170 hierarchical menu-first LCD UI for Z0_NetSword (网剑) v0.2.2."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any, Callable
 from PIL import Image, ImageDraw, ImageFont
 
 from . import APP_DISPLAY_ZH, APP_NAME, __version__
+from .card_menu import CardMenuMixin, NAV_LEFT, NAV_RIGHT
 from .discovery import CATEGORIES, CATEGORY_SHORT, scan_lan
 from .fb import Framebuffer
 from .input import KeyboardInput
@@ -163,7 +164,7 @@ def pill(
     return w
 
 
-class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
+class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
     def __init__(self, preview: bool = False, web_port: int = 8089) -> None:
         self.fonts = FontPack()
         self.preview = preview
@@ -511,28 +512,6 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
             self._key_netconfig(key)
         return True
 
-    def _key_menu(self, key: str) -> None:
-        if key in ("1", "2", "3", "4"):
-            self.menu_cat_idx = int(key) - 1
-            self.menu_item_idx = 0
-            return
-        if key in ("LEFT", "RIGHT", "TAB"):
-            delta = -1 if key == "LEFT" else 1
-            self.menu_cat_idx = (self.menu_cat_idx + delta) % len(MENU_CATEGORIES)
-            self.menu_item_idx = 0
-            return
-        items = MENU_CATEGORIES[self.menu_cat_idx][1]
-        if key == "UP":
-            self.menu_item_idx = (self.menu_item_idx - 1) % len(items)
-        elif key == "DOWN":
-            self.menu_item_idx = (self.menu_item_idx + 1) % len(items)
-        elif key == "ENTER":
-            screen_id = items[self.menu_item_idx][0]
-            self.push_screen(screen_id)
-        elif key == "R":
-            self.refresh_interfaces()
-            self.toast("已刷新网络接口")
-
     def _key_lan(self, key: str) -> None:
         if key in ("1", "2", "3"):
             self.lan_view = int(key) - 1
@@ -751,7 +730,7 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
         if self.ping_sess and self.ping_sess.running:
             self.ping_sess.stop()
         self.store.add_history("ping", self.ping_target)
-        self.ping_sess = PingSession(self.ping_target, mode=self.ping_mode, port=self.ping_tcp_port)
+        self.ping_sess = PingSession(self.ping_target, mode=self.ping_mode, tcp_port=self.ping_tcp_port)
         self.ping_sess.start()
 
     def _start_port_scan(self) -> None:
@@ -844,15 +823,13 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
-    def render(self, esc_progress: float = 0.0) -> Image.Image:
+    def render(self, esc_progress: float = 0.0, deck_offset: float = 0.0) -> Image.Image:
         img = Image.new("RGB", (W, H), BG)
         draw = ImageDraw.Draw(img)
         screen = self.current_screen()
 
         if screen == "menu":
-            self._draw_menu_header(draw)
-            self._draw_menu_body(draw)
-            self._draw_footer(draw, "↑↓选功能  ←→切分类  Enter进入  长按Esc退出")
+            self._draw_card_menu(draw, offset=deck_offset)
         else:
             self._draw_feature_header(draw, screen)
             if screen == "lan":
@@ -888,77 +865,13 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
         elif self.confirm_active:
             self._draw_confirm_modal(draw)
 
-        if self.toast_msg and time.monotonic() < self.toast_until:
+        if screen != "menu" and self.toast_msg and time.monotonic() < self.toast_until:
             self._draw_toast(draw, self.toast_msg)
 
         if esc_progress > 0.01:
             self._draw_esc_hold(draw, esc_progress)
 
         return img
-
-    def _draw_menu_header(self, draw: ImageDraw.ImageDraw) -> None:
-        draw.rectangle((0, 0, W, 19), fill=HEADER_BG)
-        draw.line((0, 19, W, 19), fill=BORDER)
-        draw.text((6, 3), f"{APP_DISPLAY_ZH} v{__version__[:3]}", font=self.fonts.title, fill=ACCENT)
-        iface = self.current_iface()
-        ip = iface.get("ip") or get_primary_ip()
-        net_txt = f"{iface.get('label', '')} {ip}" if ip else "未联网"
-        net_col = TEXT if ip else AMBER
-        draw.text((78, 4), trunc(draw, net_txt, self.fonts.small, 175), font=self.fonts.small, fill=net_col)
-        web_txt = f":{self.web_port}"
-        tw = int(draw.textlength(web_txt, font=self.fonts.tiny)) + 8
-        pill(draw, W - tw - 5, 3, web_txt, self.fonts.tiny, GREEN_BG, GREEN, px=4, h=13)
-
-    def _draw_menu_body(self, draw: ImageDraw.ImageDraw) -> None:
-        # 4 category tabs (y=22..39)
-        gap = 4
-        tab_w = (W - 12 - gap * 3) // 4
-        for i, (cat_name, _) in enumerate(MENU_CATEGORIES):
-            x0 = 6 + i * (tab_w + gap)
-            x1 = x0 + tab_w
-            active = i == self.menu_cat_idx
-            draw.rounded_rectangle(
-                (x0, 22, x1, 39),
-                radius=4,
-                fill=ACCENT_BG if active else CARD_BG,
-                outline=ACCENT if active else BORDER,
-            )
-            tw = draw.textlength(cat_name, font=self.fonts.small)
-            draw.text((x0 + (tab_w - tw) / 2, 25), cat_name, font=self.fonts.small, fill=ACCENT if active else MUTED)
-
-        # Feature list in selected category (y=43..150)
-        items = MENU_CATEGORIES[self.menu_cat_idx][1]
-        n = len(items)
-        if n <= 3:
-            card_h = 31
-            step = 35
-            y_start = 45
-            for i, (_sid, title, sub, badge) in enumerate(items):
-                y = y_start + i * step
-                sel = i == self.menu_item_idx
-                draw.rounded_rectangle((6, y, W - 6, y + card_h), radius=4, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
-                if sel:
-                    draw.rectangle((7, y + 4, 9, y + card_h - 4), fill=ACCENT)
-                bw = pill(draw, 14, y + 9, badge, self.fonts.tiny, ACCENT_BG if sel else CARD_BG, ACCENT if sel else SKY, px=4, h=13)
-                draw.text((20 + bw, y + 3), title, font=self.fonts.body, fill=TEXT)
-                draw.text((20 + bw, y + 17), trunc(draw, sub, self.fonts.tiny, W - 44 - bw), font=self.fonts.tiny, fill=MUTED)
-                draw.text((W - 18, y + 9), ">", font=self.fonts.body, fill=ACCENT if sel else DIM)
-        else:
-            # 4 items (网络诊断): crisp 24px single-row cards
-            card_h = 24
-            step = 27
-            y_start = 44
-            for i, (_sid, title, sub, badge) in enumerate(items):
-                y = y_start + i * step
-                sel = i == self.menu_item_idx
-                draw.rounded_rectangle((6, y, W - 6, y + card_h), radius=4, fill=ROW_SEL if sel else ROW_BG, outline=ACCENT if sel else BORDER)
-                if sel:
-                    draw.rectangle((7, y + 4, 9, y + card_h - 4), fill=ACCENT)
-                bw = pill(draw, 13, y + 5, badge, self.fonts.tiny, ACCENT_BG if sel else CARD_BG, ACCENT if sel else SKY, px=4, h=13)
-                draw.text((19 + bw, y + 5), title, font=self.fonts.small, fill=TEXT)
-                tw = int(draw.textlength(title, font=self.fonts.small))
-                draw.text((25 + bw + tw, y + 6), trunc(draw, sub, self.fonts.tiny, W - 46 - bw - tw), font=self.fonts.tiny, fill=MUTED)
-                draw.text((W - 17, y + 5), ">", font=self.fonts.small, fill=ACCENT if sel else DIM)
 
     def _draw_feature_header(self, draw: ImageDraw.ImageDraw, screen: str) -> None:
         draw.rectangle((0, 0, W, 19), fill=HEADER_BG)
@@ -1499,8 +1412,14 @@ class NetSwordUI(WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
                         break
                 else:
                     if kind == "KEY":
+                        was_menu = self.current_screen() == "menu" and not self.confirm_active
+                        before = self._menu_index()
                         if not self.handle_key(val):
                             break
+                        if (was_menu and self.current_screen() == "menu"
+                                and before != self._menu_index()
+                                and val in NAV_LEFT + NAV_RIGHT):
+                            self._animate_menu(fb, kb, -1 if val in NAV_LEFT else 1)
         finally:
             self._scan_cancel.set()
             if self.ping_sess and self.ping_sess.running:
@@ -1530,6 +1449,11 @@ def render_previews(out_dir: str) -> None:
     ui.menu_cat_idx = 3
     ui.menu_item_idx = 0
     ui.render().save(out / "02_menu_industrial.png")
+
+    # Main Menu (网络配置)
+    ui.menu_cat_idx = 0
+    ui.menu_item_idx = 2
+    ui.render().save(out / "02b_menu_netconfig.png")
 
     # 3. LAN Overview
     ui.nav_stack = ["menu", "lan"]

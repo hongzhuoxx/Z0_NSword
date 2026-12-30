@@ -209,6 +209,16 @@ class KeyboardInput:
             return ("KEY", fired)
         return None
 
+    def has_pending(self, text_mode: bool = False) -> bool:
+        """Check for queued input without consuming it; ignore releases and sync events."""
+        if self._pending or self.esc_tracker.is_holding:
+            return True
+        ev = self.read_event(timeout=0, text_mode=text_mode)
+        if ev is not None:
+            self._pending.insert(0, ev)
+            return True
+        return self.esc_tracker.is_holding
+
     def close(self) -> None:
         for fd in self.fds:
             try:

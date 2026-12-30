@@ -77,28 +77,32 @@ class Framebuffer:
         pad = self.line_length - row_bytes
 
         if self.bpp == 16:
-            # Fast RGB888 -> RGB565 little-endian conversion
-            out = bytearray(self.fb_size)
-            mv = memoryview(raw)
-            dst_idx = 0
-            src_idx = 0
-            is_bgr565 = self.b_off > self.r_off
-            for _ in range(self.height):
-                row_arr = array.array("H")
-                for _ in range(self.width):
-                    r = mv[src_idx]
-                    g = mv[src_idx + 1]
-                    b = mv[src_idx + 2]
-                    src_idx += 3
-                    if is_bgr565:
-                        px = ((b & 0xF8) << 8) | ((g & 0xFC) << 3) | (r >> 3)
-                    else:
-                        px = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-                    row_arr.append(px)
-                row_raw = row_arr.tobytes()
-                out[dst_idx : dst_idx + row_bytes] = row_raw
-                dst_idx += self.line_length
-            buf = bytes(out)
+            # Fast RGB888 -> RGB565 conversion using Pillow channel operations.
+            from PIL import Image, ImageChops
+            import sys
+            red, green, blue = rgb.split()
+            if self.b_off > self.r_off:
+                red, blue = blue, red
+            low = ImageChops.add(
+                green.point([((v >> 2) & 0x07) << 5 for v in range(256)]),
+                blue.point([v >> 3 for v in range(256)]),
+            )
+            high = ImageChops.add(
+                red.point([v & 0xF8 for v in range(256)]),
+                green.point([v >> 5 for v in range(256)]),
+            )
+            if sys.byteorder == "big":
+                low, high = high, low
+            packed = Image.merge("LA", (low, high)).tobytes()
+            if pad == 0:
+                buf = packed
+            else:
+                out = bytearray(self.fb_size)
+                for y in range(self.height):
+                    src = y * row_bytes
+                    dst = y * self.line_length
+                    out[dst:dst + row_bytes] = packed[src:src + row_bytes]
+                buf = bytes(out)
         elif self.bpp == 32:
             # 32-bit XRGB8888 or XBGR8888
             rgba = rgb.convert("RGBA")
