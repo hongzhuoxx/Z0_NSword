@@ -1572,11 +1572,51 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         d.text((20, 70), msg, font=self.fonts.body, fill=CRIMSON)
         return img
 
-    def run(self) -> None:
-        fb = Framebuffer("/dev/fb0")
-        kb = KeyboardInput(long_press_s=0.75)
-        self.web_srv.start()
+    def run(self, lifecycle=None) -> None:
+        from .lifecycle import Lifecycle, ShutdownRequested, run_independent
+
+        owns_lifecycle = lifecycle is None
+        if lifecycle is None:
+            lifecycle = Lifecycle()
+            lifecycle.install()
+        devices = {"fb": None, "kb": None}
+
+        def cleanup() -> None:
+            lifecycle.begin()
+
+            def stop_tasks() -> None:
+                self._closing = True
+                self._scan_cancel.set()
+                self.mb_polling = False
+                self.s7_polling = False
+
+            def stop_ping() -> None:
+                if self.ping_sess:
+                    self.ping_sess.stop()
+
+            actions = [
+                ("tasks", stop_tasks),
+                ("web UI", self.web_srv.stop),
+                ("TCP/UDP", self.tcp_mgr.close_all),
+                ("HTTP server", self.http_wb.server.stop),
+                ("ping", stop_ping),
+                ("serial", self.serial_mgr.close),
+                ("Wi-Fi", self.wifi.close),
+                ("child processes", lifecycle.kill_children),
+            ]
+            if devices["kb"] is not None:
+                actions.append(("keyboard", devices["kb"].close))
+            if devices["fb"] is not None:
+                actions.append(("framebuffer", devices["fb"].close))
+            run_independent(actions)
+
+        lifecycle.set_cleanup(cleanup)
         try:
+            fb = Framebuffer("/dev/fb0")
+            devices["fb"] = fb
+            kb = KeyboardInput(long_press_s=0.75)
+            devices["kb"] = kb
+            self.web_srv.start()
             while True:
                 self._plc_tick()
                 fb.blit_pil(self._guard(lambda: self.render(esc_progress=kb.esc_hold_progress()), None)
@@ -1603,17 +1643,15 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
                                 and before != self._menu_index()
                                 and val in NAV_LEFT + NAV_RIGHT):
                             self._animate_menu(fb, kb, -1 if val in NAV_LEFT else 1)
+        except ShutdownRequested as e:
+            lifecycle.exit_code = 128 + e.signum
+        except BaseException:
+            lifecycle.exit_code = 1
+            raise
         finally:
-            self._scan_cancel.set()
-            if self.ping_sess and self.ping_sess.running:
-                self.ping_sess.stop()
-            self.serial_mgr.close()
-            self.wifi.close()
-            self.tcp_mgr.close_all()
-            self.http_wb.server.stop()
-            self.web_srv.stop()
-            kb.close()
-            fb.close()
+            lifecycle.shutdown()
+            if owns_lifecycle:
+                lifecycle.restore()
 
 
 def render_previews(out_dir: str) -> None:
@@ -1723,7 +1761,36 @@ def main() -> None:
     if args.preview_dir:
         render_previews(args.preview_dir)
         return
-    NetSwordUI(preview=False, web_port=args.web_port).run()
+    from .lifecycle import Lifecycle, ShutdownRequested
+    import sys
+    import traceback
+
+    lifecycle = Lifecycle(hard_exit=True)
+    ui = None
+    try:
+        lifecycle.install()
+        ui = NetSwordUI(preview=False, web_port=args.web_port)
+        ui.run(lifecycle=lifecycle)
+    except ShutdownRequested as e:
+        lifecycle.exit_code = 128 + e.signum
+    except BaseException as e:
+        lifecycle.exit_code = 1
+        traceback.print_exc()
+        if ui is not None:
+            try:
+                ui._write_crash_log(traceback.format_exc())
+            except BaseException:
+                pass
+    finally:
+        lifecycle.shutdown()
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except BaseException:
+            pass
+        # All application cleanup has run. Do not let any remaining library
+        # thread keep the process, listening sockets, or devices alive.
+        os._exit(lifecycle.exit_code)
 
 
 if __name__ == "__main__":

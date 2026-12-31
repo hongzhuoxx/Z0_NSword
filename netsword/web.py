@@ -518,7 +518,7 @@ class EphemeralWebServer:
         try:
             ThreadingHTTPServer.allow_reuse_address = True
             self._server = ThreadingHTTPServer(("0.0.0.0", self.port), Handler)
-            self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+            self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
             self._thread.start()
             self.running = True
             return True

@@ -790,9 +790,14 @@ class TcpUdpManager:
 
     def close_all(self) -> None:
         self._stop.set()
-        self.tcp_disconnect()
-        self.tcp_stop_server()
-        self.udp_stop_server()
+        errors = []
+        for close in (self.tcp_disconnect, self.tcp_stop_server, self.udp_stop_server):
+            try:
+                close()
+            except Exception as e:
+                errors.append(e)
+        if errors:
+            raise errors[0]
 
 
 # ---------------------------------------------------------------------------
