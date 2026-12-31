@@ -331,7 +331,7 @@ def draw_network_graph(base, cx, cy, r, phase=0.22, animate=True, scale=1.0, lay
 GREEN = (52, 211, 153)
 
 
-def draw_circular_emblem(base, cx, cy, radius, small=False) -> None:
+def draw_circular_emblem(base, cx, cy, radius, small=False, part=None) -> None:
     """Vertical cyber sword inside a HUD ring surrounded by circular network nodes.
 
     Coordinates below follow the approved 348x352 reference crop, centered on the sword.
@@ -377,25 +377,26 @@ def draw_circular_emblem(base, cx, cy, radius, small=False) -> None:
     G = GREEN + (255,)
     dim = CYAN + (190 if small else 165,)
 
-    # Inner segmented HUD ring and outward circuit traces.
-    arc(117, 198, 251, dim, 4.0)
-    arc(117, 289, 342, dim, 4.0)
-    arc(117, 105, 140, dim, 4.0)
-    arc(117, 43, 76, dim, 4.0)
-    arc(135, 207, 228, CYAN + (220,), 4.5)
-    arc(135, 311, 332, CYAN + (220,), 4.5)
-    arc(135, 132, 148, M, 4.5)
+    if part is None:
+        # Inner segmented HUD ring and outward circuit traces.
+        arc(117, 198, 251, dim, 4.0)
+        arc(117, 289, 342, dim, 4.0)
+        arc(117, 105, 140, dim, 4.0)
+        arc(117, 43, 76, dim, 4.0)
+        arc(135, 207, 228, CYAN + (220,), 4.5)
+        arc(135, 311, 332, CYAN + (220,), 4.5)
+        arc(135, 132, 148, M, 4.5)
 
-    if not small:
-        for angle in list(range(207, 249, 9)) + list(range(294, 336, 9)):
-            line([polar(103, angle), polar(109, angle)], CYAN + (175,), 2.5)
+        if not small:
+            for angle in list(range(207, 249, 9)) + list(range(294, 336, 9)):
+                line([polar(103, angle), polar(109, angle)], CYAN + (175,), 2.5)
 
-    # Short magenta radar sweep and data blips inside the HUD ring.
-    arc(91, 324, 384, MAGENTA + (210,), 3.0 if not small else 2.8)
-    dot(220, 104, 3.2, MAGENTA + (210,))
-    dot(234, 119, 5.0, GREEN + (255,))
-    dot(91, 226, 5.5 if small else 4.5, C)
-    dot(250, 230, 5.5 if small else 4.5, M)
+        # Short magenta radar sweep and data blips inside the HUD ring.
+        arc(91, 324, 384, MAGENTA + (210,), 3.0 if not small else 2.8)
+        dot(220, 104, 3.2, MAGENTA + (210,))
+        dot(234, 119, 5.0, GREEN + (255,))
+        dot(91, 226, 5.5 if small else 4.5, C)
+        dot(250, 230, 5.5 if small else 4.5, M)
 
     # Upper circuit traces connect the nodes to the HUD ring.
     line([(128, 43), (137, 43), (137, 61), polar(117, 246)], C, 4.0)
@@ -427,15 +428,20 @@ def draw_circular_emblem(base, cx, cy, radius, small=False) -> None:
         dot(x, y, nr, (12, 25, 39, 255), col + (255,), 5.0 if small else 4.2)
         dot(x, y, 7.0 if small else 6.2, col + (255,))
 
-    # White data pulses with a bright neutral core.
-    for x, y in ((137, 61), (29, 158), (147, 293), (293, 257)):
-        dot(x, y, 7.0, (225, 238, 238, 100))
-        dot(x, y, 5.5 if small else 5.0, (235, 242, 240, 255))
+    if part is None:
+        # White data pulses with a bright neutral core.
+        for x, y in ((137, 61), (29, 158), (147, 293), (293, 257)):
+            dot(x, y, 7.0, (225, 238, 238, 100))
+            dot(x, y, 5.5 if small else 5.0, (235, 242, 240, 255))
 
-    halo = layer.filter(ImageFilter.GaussianBlur(max(1.0, radius * 0.035)))
-    halo.putalpha(halo.getchannel("A").point(lambda a: min(255, int(a * 1.5))))
-    halo.alpha_composite(layer)
-    base.alpha_composite(halo)
+    if part != "sword":
+        halo = layer.filter(ImageFilter.GaussianBlur(max(1.0, radius * 0.035)))
+        halo.putalpha(halo.getchannel("A").point(lambda a: min(255, int(a * 1.5))))
+        halo.alpha_composite(layer)
+        base.alpha_composite(halo)
+
+    if part == "network":
+        return
 
     # Draw the existing sword on a local canvas to avoid oversized allocations.
     length = 216 * k
@@ -453,3 +459,181 @@ def draw_circular_emblem(base, cx, cy, radius, small=False) -> None:
     glow = sword_glow.filter(ImageFilter.GaussianBlur(max(1.0, radius * 0.025)))
     base.alpha_composite(glow)
     base.alpha_composite(sword_glow)
+
+
+# Animated LCD version of the desktop emblem. All large rendering operations
+# happen once; subsequent frames only composite small cached layers.
+_CARD_NODES = (
+    (170, 40, MAGENTA), (99, 47, CYAN), (242, 46, CYAN),
+    (35, 112, CYAN), (306, 111, MAGENTA), (23, 211, GREEN),
+    (317, 209, CYAN), (66, 294, CYAN), (273, 293, GREEN),
+)
+
+
+def _polar_ref(r, angle):
+    a = math.radians(angle)
+    return (170 + r * math.cos(a), 167 + r * math.sin(a))
+
+
+_CARD_PATHS = (
+    ((128, 43), (137, 43), (137, 61), _polar_ref(117, 246)),
+    ((212, 43), (202, 43), (202, 55), _polar_ref(117, 294)),
+    ((29, 150), (27, 166)),
+    ((311, 150), (313, 166)),
+    ((34, 226), (55, 280)),
+    ((87, 293), (253, 293)),
+    ((285, 279), (308, 226)),
+)
+
+
+@lru_cache(maxsize=2)
+def _card_emblem_layers(size):
+    from PIL import ImageFilter
+    ss = 4
+    S = size * ss
+    radius = S * 0.424
+    k = radius / 147.0
+    c = S / 2
+
+    def P(x, y):
+        return (c + (x - 170) * k, c + (y - 167) * k)
+
+    def down(im):
+        return im.resize((size, size), Image.Resampling.LANCZOS)
+
+    network = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    draw_circular_emblem(network, c, c, radius, small=True, part="network")
+    sword = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    draw_circular_emblem(sword, c, c, radius, small=True, part="sword")
+
+    # Rotate a radar arc and highlights over a faint stationary HUD so the
+    # original desktop composition remains recognizable throughout the cycle.
+    hud = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(hud)
+
+    def arc(target, r, a0, a1, col, w):
+        rr = r * k
+        target.arc((c-rr, c-rr, c+rr, c+rr), a0, a1, fill=col,
+                   width=max(1, round(w*k*1.35)))
+
+    static_hud = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(static_hud)
+    for a0, a1 in ((198, 251), (289, 342), (105, 140), (43, 76)):
+        arc(sd, 117, a0, a1, CYAN + (115,), 4.0)
+    network.alpha_composite(static_hud)
+
+    for a0, a1 in ((198, 251), (289, 342), (105, 140), (43, 76)):
+        arc(d, 117, a0, a1, CYAN + (220,), 4.0)
+    for a0, a1, col in ((207, 228, CYAN+(230,)), (311, 332, CYAN+(230,)),
+                        (132, 148, MAGENTA+(255,))):
+        arc(d, 135, a0, a1, col, 4.5)
+    for angle in list(range(207, 249, 9)) + list(range(294, 336, 9)):
+        d.line([P(*_polar_ref(100, angle)), P(*_polar_ref(108, angle))],
+               fill=CYAN+(190,), width=max(1, round(3*k)))
+    arc(d, 91, 324, 384, MAGENTA+(220,), 3.0)
+    for x, y, col in ((234, 119, GREEN), (91, 226, CYAN), (250, 230, MAGENTA)):
+        X, Y = P(x, y)
+        rr = 4.5*k
+        d.ellipse((X-rr, Y-rr, X+rr, Y+rr), fill=col+(255,))
+
+    small_k = k / ss
+
+    def Q(x, y):
+        return (size/2 + (x-170)*small_k, size/2 + (y-167)*small_k)
+
+    # Pre-rendered node sprites include the glow and the unchanged node itself.
+    sprite = max(9, int(math.ceil(58*small_k)) | 1)
+    node_sprites = []
+    positions = []
+    for x, y, col in _CARD_NODES:
+        X, Y = Q(x, y)
+        ix, iy = int(round(X)), int(round(Y))
+        positions.append((ix-sprite//2, iy-sprite//2))
+        variants = []
+        for level in range(6):
+            pulse = level / 5
+            big = sprite * ss
+            sp = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+            px = big/2 + (X-ix)*ss
+            py = big/2 + (Y-iy)*ss
+            glow = Image.new("RGBA", sp.size, col+(0,))
+            gd = ImageDraw.Draw(glow)
+            gr = (18 + 7*pulse)*k
+            gd.ellipse((px-gr, py-gr, px+gr, py+gr), fill=col+(int(35+125*pulse),))
+            glow = glow.filter(ImageFilter.GaussianBlur(max(1, 5*k)))
+            sp.alpha_composite(glow)
+            sd = ImageDraw.Draw(sp)
+            nr = 18*k
+            sd.ellipse((px-nr, py-nr, px+nr, py+nr), fill=(12,25,39,255),
+                       outline=col+(255,), width=max(1, round(5*k)))
+            cr = (6.0+1.5*pulse)*k
+            core = tuple(int(v+(255-v)*0.45*pulse) for v in col)
+            sd.ellipse((px-cr, py-cr, px+cr, py+cr), fill=core+(255,))
+            variants.append(sp.resize((sprite, sprite), Image.Resampling.LANCZOS))
+        node_sprites.append(tuple(variants))
+
+    sword_small = down(sword)
+    box = sword_small.getbbox()
+    return {
+        "network": down(network),
+        "hud": down(hud),
+        "sword": sword_small.crop(box),
+        "sword_pos": box[:2],
+        "nodes": tuple(node_sprites),
+        "positions": tuple(positions),
+        "paths": tuple(tuple(Q(x, y) for x, y in path) for path in _CARD_PATHS),
+        "k": small_k,
+    }
+
+
+def _along(path, t):
+    lengths = [math.hypot(b[0]-a[0], b[1]-a[1]) for a, b in zip(path, path[1:])]
+    distance = sum(lengths) * t
+    for a, b, length in zip(path, path[1:], lengths):
+        if distance <= length and length:
+            f = distance / length
+            return (a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f)
+        distance -= length
+    return path[-1]
+
+
+@lru_cache(maxsize=48)
+def _card_emblem_frame(size, frame):
+    layers = _card_emblem_layers(size)
+    phase = frame / 48.0
+    k = layers["k"]
+    im = layers["network"].copy()
+    im.alpha_composite(layers["hud"].rotate(-phase*360, Image.Resampling.BILINEAR))
+
+    for i, (sprites, pos) in enumerate(zip(layers["nodes"], layers["positions"])):
+        pulse = 0.5 + 0.5*math.sin(math.tau*(phase*2 + i/9))
+        sprite = sprites[int(round(pulse*5))]
+        im.alpha_composite(sprite, dest=pos)
+
+    d = ImageDraw.Draw(im, "RGBA")
+    for i, path in enumerate(layers["paths"]):
+        t = (phase*2 + i*0.173) % 1.0
+        x, y = _along(path, t)
+        d.ellipse((x-1.7, y-1.7, x+1.7, y+1.7), fill=(80, 235, 255, 100))
+        d.ellipse((x-0.8, y-0.8, x+0.8, y+0.8), fill=(235, 255, 255, 255))
+
+    im.alpha_composite(layers["sword"], dest=layers["sword_pos"])
+
+    # A narrow highlight travels up the blade, inside its edges.
+    t = (phase*2) % 1.0
+    length = 216*k
+    center = size/2
+    blade_center = center + 6*k
+    y = blade_center + (0.08 - t*0.47)*length
+    half = max(1.0, 0.055*length)
+    d = ImageDraw.Draw(im, "RGBA")
+    d.line((center-half, y+1, center+half, y-1), fill=(205, 255, 255, 210), width=1)
+    d.line((center, y, center, min(blade_center+0.08*length, y+2)),
+           fill=(255, 190, 220, 230), width=1)
+    return im
+
+
+def draw_animated_circular_emblem(base, cx, cy, size, phase):
+    frame = int((float(phase) % 1.0) * 48.0) % 48
+    im = _card_emblem_frame(int(size), frame)
+    base.paste(im, (int(round(cx-size/2)), int(round(cy-size/2))), im)

@@ -400,7 +400,7 @@ class CardMenuMixin:
             return float(phase) % 1.0
         if self.preview:
             return 0.22
-        return (time.monotonic() / 3.2) % 1.0
+        return (time.monotonic() / 4.8) % 1.0
 
     # ----- drawing helpers -----
     def _top_text(self, draw, x, y, text, font="body", fill=TEXT, align="left"):
@@ -556,13 +556,9 @@ class CardMenuMixin:
                                     self._menu_accent(ci), short_t, badge, dim=dims[k])
 
     def _draw_sword_radar_logo(self, img, cx, cy, r, phase) -> None:
-        """Cyberpunk energy sword inside an animated HUD reticle."""
-        from .cyber_logo import draw_cyber_sword, draw_hud_reticle, draw_network_graph
-        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        draw_network_graph(layer, cx, cy, r, phase, animate=True, layout="card")
-        draw_hud_reticle(layer, cx, cy, r, phase)
-        draw_cyber_sword(layer, cx, cy - 1, r * 1.85, 0.0)
-        img.paste(layer, (0, 0), layer)
+        """Animated version of the circular desktop emblem."""
+        from .cyber_logo import draw_animated_circular_emblem
+        draw_animated_circular_emblem(img, cx, cy, int(r), phase)
 
     def _draw_lang_pill(self, d, x1, y0, accent) -> None:
         active_zh = self.lang == "zh"
@@ -687,22 +683,46 @@ class CardMenuMixin:
         if sid == "home_logo":
             self._draw_lang_pill(d, x1, y0, accent)
 
-        # Icon on the right side of the card.
         if sid == "home_logo":
-            self._draw_sword_radar_logo(img, x1 - 33, y0 + 82, 24, self._logo_phase(phase))
-            text_max = (x1 - 33 - 26) - (x0 + 10)
-        else:
-            if sid == "modbus":
-                rx, ry = x1 - 50, y0 + 76
-                d.rounded_rectangle([rx, ry, rx + 40, ry + 40], radius=5, fill=(32, 38, 56, 255), outline=accent + (255,), width=2)
-                for row in range(3):
-                    yy = ry + 7 + row * 11
-                    d.rectangle([rx + 6, yy, rx + 20, yy + 6], fill=(accent + (255,)) if row == 0 else (75, 88, 116, 255))
-                    d.ellipse([rx + 26, yy + 1, rx + 32, yy + 7], fill=(52, 211, 153, 255) if row < 2 else (244, 63, 94, 255))
+            size = 84
+            if not getattr(self, "_drawing_home_static", False):
+                self._draw_sword_radar_logo(img, x1 - 3 - size // 2, y0 + 73, size, self._logo_phase(phase))
+            tx = x0 + 6
+            self._top_text(d, tx, y0 + 29, title, "title_small", (246, 248, 255))
+            muted = (165, 180, 208)
+            version, tools = lines[0][0].split("  ", 1)
+            if lang == "zh":
+                entries = [
+                    (subtitle, muted, "tiny"),
+                    (version, lines[0][1], "cat"),
+                    (tools, lines[0][1], "cat"),
+                    (lines[1][0], lines[1][1], "cat"),
+                    (lines[2][0], lines[2][1], "cat"),
+                ]
             else:
-                ic = icon(sid, tuple(accent), 36)
-                img.paste(ic, (x1 - 44, y0 + 78), ic)
-            text_max = (x1 - 47) - (x0 + 10)
+                entries = [
+                    ("NSword Pocket", muted, "cat"),
+                    ("Toolbox", muted, "cat"),
+                    (version + " " + tools, lines[0][1], "tiny"),
+                    (lines[1][0], lines[1][1], "tiny"),
+                    (lines[2][0].replace("  ", " "), lines[2][1], "tiny"),
+                ]
+            for i, (text, col, font) in enumerate(entries):
+                self._top_text(d, tx, y0 + 48 + i * 14, text, font, col)
+            return
+
+        # Icon on the right side of the card.
+        if sid == "modbus":
+            rx, ry = x1 - 50, y0 + 76
+            d.rounded_rectangle([rx, ry, rx + 40, ry + 40], radius=5, fill=(32, 38, 56, 255), outline=accent + (255,), width=2)
+            for row in range(3):
+                yy = ry + 7 + row * 11
+                d.rectangle([rx + 6, yy, rx + 20, yy + 6], fill=(accent + (255,)) if row == 0 else (75, 88, 116, 255))
+                d.ellipse([rx + 26, yy + 1, rx + 32, yy + 7], fill=(52, 211, 153, 255) if row < 2 else (244, 63, 94, 255))
+        else:
+            ic = icon(sid, tuple(accent), 36)
+            img.paste(ic, (x1 - 44, y0 + 78), ic)
+        text_max = (x1 - 47) - (x0 + 10)
 
         title_font = "title"
         if self._df[title_font].width(title) > x1 - x0 - 20:
@@ -721,9 +741,28 @@ class CardMenuMixin:
         self._deck_init()
         img = draw._image
         idx = self._menu_index()
-        self._draw_menu_bg(img)
-        self._draw_rack(img, idx, offset)
-        self._draw_left_card(img, idx, phase, offset)
+        if idx == 0 and not offset:
+            key = (self.lang, img.size, img.mode)
+            cache = getattr(self, "_home_menu_cache", None)
+            if cache is None or cache[0] != key:
+                static = Image.new("RGB", img.size, BG)
+                self._drawing_home_static = True
+                try:
+                    self._draw_menu_bg(static)
+                    self._draw_rack(static, idx, 0.0)
+                    self._draw_left_card(static, idx, 0.0, 0.0)
+                finally:
+                    self._drawing_home_static = False
+                cache = (key, static)
+                self._home_menu_cache = cache
+            img.paste(cache[1])
+            size = 84
+            x1, y0 = 184, 24
+            self._draw_sword_radar_logo(img, x1 - 3 - size // 2, y0 + 73, size, self._logo_phase(phase))
+        else:
+            self._draw_menu_bg(img)
+            self._draw_rack(img, idx, offset)
+            self._draw_left_card(img, idx, phase, offset)
         self._deck_header(draw, idx)
         self._deck_footer(draw, idx)
 
