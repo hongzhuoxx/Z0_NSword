@@ -1,8 +1,8 @@
-# Z0_NSword（网剑）v0.2.3 上架 Cardputer Zero 商店说明
+# Z0_NSword（网剑）v0.2.4 上架 Cardputer Zero 商店说明
 
 ## 商店元数据核对
 
-- **Package**: `netsword` (`0.2.3`, `arm64`)
+- **Package**: `netsword` (`0.2.4`, `arm64`)
 - **分类（Category）**: `System Tools`
 - **许可证（License）**: `GPL-3.0-only`
 - **权限（Permissions）**: 仅 `network: true`，其余（含 `background_service`）全部为 `false`
@@ -12,6 +12,13 @@
 本应用完全以普通桌面用户运行，无需 root、无 sudoers、无后台常驻服务。
 
 v0.2.1 起新增「网络配置」：安装脚本 `DEBIAN/postinst` 写入 `/etc/polkit-1/rules.d/49-netsword.rules`（仅允许 netdev/sudo 组成员使用 NetworkManager 的 network-control、settings.modify.system、settings.modify.own、settings.modify.global-dns 四项授权），`DEBIAN/postrm` 在卸载时删除该规则；与已上架的 Z0_ClashAP 非 root 版做法一致，deb 包内不含 /etc/polkit-1 文件。
+
+## v0.2.4 变更
+
+- 修复 TCP / UDP 页面进入即闪退；修复 DNS 查询参数错误。
+- 新增崩溃保护：出错写入 `~/.local/share/netsword/crash.log` 并返回主菜单。
+- HTTP 工具分为客户端（自定义请求头与内容、常用请求头预设、内容模板）与服务端（可配置响应、回显模式、实时请求日志），`Tab` 切换；网页端同步支持。
+- 图标与 Logo 卡片加入网络节点连线元素。
 
 ## v0.2.3 变更
 

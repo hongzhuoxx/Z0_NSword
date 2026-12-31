@@ -345,6 +345,10 @@ class TcpUdpManager:
         with self._lock:
             return {
                 "tcp_connected": self._tcp_client is not None,
+                # aliases used by the LCD TCP/UDP page
+                "client_connected": self._tcp_client is not None,
+                "server_listening": self._tcp_server is not None,
+                "udp_listening": self._udp_server is not None,
                 "tcp_peer": self._tcp_client_peer,
                 "tcp_server_port": self._tcp_server_port,
                 "tcp_server_peers": [p for _, p in self._tcp_peers],
@@ -652,7 +656,7 @@ def run_http_request(
     if parsed.query:
         path += "?" + parsed.query
     method = method.upper()
-    if method not in ("GET", "POST", "HEAD"):
+    if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
         method = "GET"
 
     timings = {"dns_ms": 0.0, "connect_ms": 0.0, "tls_ms": 0.0, "ttfb_ms": 0.0, "total_ms": 0.0}
@@ -694,9 +698,9 @@ def run_http_request(
         timings["tls_ms"] = round((time.monotonic() - t2) * 1000.0, 1)
 
     # 4. Send HTTP request & read response
-    req_headers = {"User-Agent": "Z0_NSword/0.1.4", "Accept": "*/*", "Connection": "close"}
+    req_headers = {"User-Agent": "Z0_NSword/0.2.4", "Accept": "*/*", "Connection": "close"}
     req_headers.update(_parse_headers_text(headers_text))
-    payload = body.encode("utf-8") if (body and method == "POST") else b""
+    payload = body.encode("utf-8") if (body and method not in ("GET", "HEAD")) else b""
     if payload and "Content-Length" not in req_headers:
         req_headers["Content-Length"] = str(len(payload))
     if payload and "Content-Type" not in req_headers:
@@ -706,7 +710,7 @@ def run_http_request(
     conn.sock = sock
     t3 = time.monotonic()
     try:
-        conn.request(method, path, body=payload if method == "POST" else None, headers=req_headers)
+        conn.request(method, path, body=payload if payload else None, headers=req_headers)
         resp = conn.getresponse()
         timings["ttfb_ms"] = round((time.monotonic() - t3) * 1000.0, 1)
         raw_body = b"" if method == "HEAD" else resp.read(65536)

@@ -557,8 +557,9 @@ class CardMenuMixin:
 
     def _draw_sword_radar_logo(self, img, cx, cy, r, phase) -> None:
         """Cyberpunk energy sword inside an animated HUD reticle."""
-        from .cyber_logo import draw_cyber_sword, draw_hud_reticle
+        from .cyber_logo import draw_cyber_sword, draw_hud_reticle, draw_network_graph
         layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        draw_network_graph(layer, cx, cy, r, phase, animate=True, scale=0.92)
         draw_hud_reticle(layer, cx, cy, r, phase)
         draw_cyber_sword(layer, cx, cy - 1, r * 1.85, 0.0)
         img.paste(layer, (0, 0), layer)
@@ -577,12 +578,12 @@ class CardMenuMixin:
     def _logo_lines(self):
         if self.lang == "zh":
             return "动态首页", "Z0_NSword", "网剑 · 口袋工具箱", [
-                ("v0.2.3  12 项专业工具", (251, 146, 60)),
+                ("v0.2.4  12 项专业工具", (251, 146, 60)),
                 ("Enter 切换中英文", (130, 220, 180)),
                 ("←→ 翻阅右侧卡片", (145, 160, 190)),
             ]
         return "Home", "Z0_NSword", "NSword Pocket Toolbox", [
-            ("v0.2.3  12 pro tools", (251, 146, 60)),
+            ("v0.2.4  12 pro tools", (251, 146, 60)),
             ("Enter: language", (130, 220, 180)),
             ("←→  browse cards", (145, 160, 190)),
         ]

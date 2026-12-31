@@ -36,7 +36,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <body>
 <header>
   <div><h1>Z0_NSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.3 · 临时网页端</small></div>
+  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.4 · 临时网页端</small></div>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -107,15 +107,59 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <section id="tab-http" class="hidden">
   <div class="card">
     <div class="row">
-      <select id="httpMethod"><option>GET</option><option>POST</option><option>HEAD</option></select>
+      <button class="btn" id="hcTabC" onclick="httpMode('c')">客户端</button>
+      <button class="btn sec" id="hcTabS" onclick="httpMode('s')">服务端</button>
+    </div>
+  </div>
+  <div class="card" id="httpClientPane">
+    <div class="row">
+      <select id="httpMethod"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option></select>
       <input id="httpUrl" placeholder="https://example.com/api" value="https://httpbin.org/get" style="flex:1">
       <button class="btn" onclick="doHttp()">发送请求</button>
       <button class="btn sec" onclick="saveFav()">收藏</button>
     </div>
+    <div class="row"><b>请求头</b>
+      <select id="httpPreset"></select>
+      <button class="btn sec" onclick="addPreset('httpHeaders','httpPreset')">添加预设</button>
+      <button class="btn sec" onclick="appendLine('httpHeaders','X-Custom: value')">添加一行</button>
+    </div>
     <div class="row"><textarea id="httpHeaders" placeholder="请求头，每行一个，如 Authorization: Bearer xxx"></textarea></div>
-    <div class="row"><textarea id="httpBody" placeholder="POST 请求体（JSON 或文本）"></textarea></div>
+    <div class="row"><b>请求内容</b> <span id="httpBodyLen">0 B</span>
+      <select id="httpTpl"></select>
+      <button class="btn sec" onclick="useTpl('httpBody','httpTpl')">插入模板</button>
+      <button class="btn sec" onclick="prettyBody('httpBody')">格式化 JSON</button>
+    </div>
+    <div class="row"><textarea id="httpBody" placeholder="请求内容（JSON、表单或文本）" oninput="updLen()"></textarea></div>
     <div class="row" id="httpFavs"></div>
     <pre id="httpOut">等待请求...</pre>
+  </div>
+  <div class="card hidden" id="httpServerPane">
+    <div class="row"><b>HTTP 服务端</b> <span id="hsState">已停止</span>
+      <input id="hsPort" value="8080" style="width:80px" placeholder="端口">
+      <button class="btn" id="hsToggle" onclick="hsToggle()">启动服务</button>
+      <button class="btn sec" onclick="hsClear()">清空日志</button>
+    </div>
+    <div class="row" id="hsUrls"></div>
+    <div class="row"><b>响应设置</b>
+      <select id="hsStatus"><option>200</option><option>201</option><option>204</option><option>400</option><option>404</option><option>500</option></select>
+      <input id="hsStatusCustom" placeholder="自定义状态码" style="width:110px">
+      <label><input type="checkbox" id="hsEcho" style="width:auto"> 回显模式（返回收到的请求 JSON）</label>
+    </div>
+    <div class="row"><b>响应头</b>
+      <select id="hsPreset"></select>
+      <button class="btn sec" onclick="addPreset('hsHeaders','hsPreset')">添加预设</button>
+    </div>
+    <div class="row"><textarea id="hsHeaders" placeholder="响应头，每行一个"></textarea></div>
+    <div class="row"><b>响应内容</b>
+      <select id="hsTpl"></select>
+      <button class="btn sec" onclick="useTpl('hsBody','hsTpl')">插入模板</button>
+      <button class="btn sec" onclick="prettyBody('hsBody')">格式化 JSON</button>
+      <button class="btn sec" onclick="hsSave()">保存响应设置</button>
+    </div>
+    <div class="row"><textarea id="hsBody" placeholder="响应内容"></textarea></div>
+    <div class="row"><b>请求日志</b> <span id="hsCount"></span></div>
+    <div id="hsLogs" style="overflow-x:auto"></div>
+    <pre id="hsDetail">点击日志行查看完整请求</pre>
   </div>
 </section>
 <section id="tab-tcp" class="hidden">
@@ -797,6 +841,37 @@ document.addEventListener("DOMContentLoaded", function(){
   setInterval(syncLang, 2000);
 });
 })();
+</script>
+
+<script>
+var HTTPMETA={presets:[],templates:[],logs:[]};
+var HTTPPANE="c";
+var HSLOADED=false;
+function httpMode(m){HTTPPANE=m;document.getElementById("httpClientPane").classList.toggle("hidden",m!=="c");document.getElementById("httpServerPane").classList.toggle("hidden",m!=="s");document.getElementById("hcTabC").className=m==="c"?"btn":"btn sec";document.getElementById("hcTabS").className=m==="s"?"btn":"btn sec";if(m==="s")loadHttpState(true);}
+function updLen(){var b=document.getElementById("httpBody").value;document.getElementById("httpBodyLen").textContent=new TextEncoder().encode(b).length+" B";}
+function appendLine(id,line){var t=document.getElementById(id);t.value=(t.value.replace(/\s+$/,"")?(t.value.replace(/\s+$/,"")+"\n"):"")+line;}
+function setHeaderLine(id,name,value){var t=document.getElementById(id);var lines=t.value.split("\n").filter(function(l){return l.trim() && l.split(":")[0].trim().toLowerCase()!==name.toLowerCase();});lines.push(name+": "+value);t.value=lines.join("\n");}
+async function addPreset(tid,sid){var i=parseInt(document.getElementById(sid).value,10);var p=HTTPMETA.presets[i];if(!p)return;if(p.prompt===""){setHeaderLine(tid,p.name,p.value);}
+ else if(p.prompt==="value"){var v=prompt(p.name==="Authorization"?"输入 Token":"输入 Key","");if(v===null)return;setHeaderLine(tid,p.name,(p.name==="Authorization"?"Bearer ":"")+v.trim());}
+ else if(p.prompt==="basic"){var u=prompt("Basic 用户名","");if(u===null)return;var pw=prompt("Basic 密码","");if(pw===null)return;var r=await fetch("/api/http/basic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user:u,password:pw})});var d=await r.json();setHeaderLine(tid,"Authorization",d.value);}
+ else {var n=prompt("自定义请求头名称","");if(!n)return;var v2=prompt(n+" 的值","");if(v2===null)return;setHeaderLine(tid,n.trim(),v2.trim());}}
+function useTpl(tid,sid){var i=parseInt(document.getElementById(sid).value,10);var t=HTTPMETA.templates[i];if(!t)return;document.getElementById(tid).value=t.body;updLen();}
+async function prettyBody(tid){var r=await fetch("/api/http/pretty",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body:document.getElementById(tid).value})});var d=await r.json();if(d.ok){document.getElementById(tid).value=d.body;updLen();}else{alert("JSON 格式错误: "+d.error);}}
+function fillSel(id,items){var s=document.getElementById(id);if(s.options.length)return;s.innerHTML=items.map(function(p,i){return "<option value='"+i+"'>"+esc(p.label)+"</option>";}).join("");}
+function hsCfgFromForm(){var st=document.getElementById("hsStatusCustom").value.trim()||document.getElementById("hsStatus").value;return {port:document.getElementById("hsPort").value,status:st,headers:document.getElementById("hsHeaders").value,body:document.getElementById("hsBody").value,echo:document.getElementById("hsEcho").checked};}
+async function hsPost(path,obj){var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(obj||{})});return await r.json();}
+async function hsSave(){var d=await hsPost("/api/http/server/config",hsCfgFromForm());if(!d.ok)alert(d.msg);HSLOADED=false;loadHttpState(true);}
+async function hsToggle(){var running=document.getElementById("hsToggle").dataset.run==="1";var d;if(running){d=await hsPost("/api/http/server/stop");}else{await hsPost("/api/http/server/config",hsCfgFromForm());d=await hsPost("/api/http/server/start",{port:document.getElementById("hsPort").value});}if(!d.ok)alert(d.msg);loadHttpState(false);}
+async function hsClear(){await hsPost("/api/http/server/clear");loadHttpState(false);}
+function renderHsLogs(logs){HTTPMETA.logs=logs;var h="<table style='width:100%;font-size:12px'><tr><th>时间</th><th>客户端</th><th>方法</th><th>路径</th><th>大小</th></tr>";logs.forEach(function(e,i){h+="<tr onclick='hsShow("+i+")' style='cursor:pointer'><td>"+esc(e.time)+"</td><td>"+esc(e.client)+"</td><td>"+esc(e.method)+"</td><td>"+esc(e.path)+"</td><td>"+e.size+"B</td></tr>";});document.getElementById("hsLogs").innerHTML=h+"</table>";}
+function hsShow(i){var e=HTTPMETA.logs[i];if(!e)return;document.getElementById("hsDetail").textContent=e.time+" "+e.client+" "+e.method+" "+e.path+"\n\n"+e.headers.map(function(p){return p[0]+": "+p[1];}).join("\n")+"\n\n"+(e.body||"(空)");}
+async function loadHttpState(fill){try{var r=await fetch("/api/http/state");var d=await r.json();if(!d.ok)return;HTTPMETA.presets=d.presets;HTTPMETA.templates=d.templates;["httpPreset","hsPreset"].forEach(function(id){fillSel(id,d.presets);});["httpTpl","hsTpl"].forEach(function(id){fillSel(id,d.templates);});
+ var sv=d.server;document.getElementById("hsState").textContent=sv.running?"运行中":"已停止";var tg=document.getElementById("hsToggle");tg.dataset.run=sv.running?"1":"0";tg.textContent=sv.running?"停止服务":"启动服务";document.getElementById("hsUrls").textContent=sv.running?("监听: "+sv.urls.join("  ")):(sv.error||"");document.getElementById("hsCount").textContent="共 "+sv.count+" 个请求";renderHsLogs(d.logs||[]);
+ if(fill||!HSLOADED){document.getElementById("hsPort").value=sv.port;document.getElementById("hsEcho").checked=!!sv.echo;var sel=document.getElementById("hsStatus");if([].some.call(sel.options,function(o){return o.value===String(sv.status);})){sel.value=String(sv.status);document.getElementById("hsStatusCustom").value="";}else{document.getElementById("hsStatusCustom").value=sv.status;}document.getElementById("hsHeaders").value=sv.headers.map(function(p){return p[0]+": "+p[1];}).join("\n");document.getElementById("hsBody").value=sv.body;HSLOADED=true;
+  var c=d.client;if(c.url){document.getElementById("httpUrl").value=c.url;document.getElementById("httpMethod").value=c.method;document.getElementById("httpHeaders").value=c.headers.map(function(p){return p[0]+": "+p[1];}).join("\n");document.getElementById("httpBody").value=c.body;updLen();}}
+}catch(e){}}
+setInterval(function(){var t=document.getElementById("tab-http");if(t&&!t.classList.contains("hidden")&&HTTPPANE==="s")loadHttpState(false);},1500);
+document.addEventListener("DOMContentLoaded",function(){loadHttpState(true);});
 </script>
 </body>
 </html>

@@ -125,6 +125,24 @@ class EphemeralWebServer:
                     st["http_favorites"] = parent.store.get_http_favorites()
                     self._send_json(st)
                     return
+                if parsed.path == "/api/http/state":
+                    wb = getattr(parent, "http_wb", None)
+                    if wb is None:
+                        self._send_json({"ok": False}, status=404)
+                        return
+                    from .http_tool import BODY_TEMPLATES, HEADER_PRESETS, HTTP_METHODS
+                    self._send_json({
+                        "ok": True,
+                        "client": wb.client_state(),
+                        "server": wb.server.config(),
+                        "logs": list(reversed(wb.server.get_logs())),
+                        "methods": HTTP_METHODS,
+                        "presets": [{"label": l, "name": n, "value": v, "prompt": p}
+                                     for l, n, v, p in HEADER_PRESETS],
+                        "templates": [{"label": l, "body": b} for l, b in BODY_TEMPLATES],
+                        "favorites": parent.store.get_http_favorites(),
+                    })
+                    return
                 if parsed.path == "/api/wifi":
                     if parent.wifi is None:
                         self._send_json({"error": "Wi-Fi 分析仪不可用"}, status=404)
@@ -209,14 +227,65 @@ class EphemeralWebServer:
                     parent.store.add_history("port", h)
                     self._send_json(scan_ports(h, str(body.get("spec", "常用"))))
                     return
+                if parsed.path.startswith("/api/http/"):
+                    wb = getattr(parent, "http_wb", None)
+                    if wb is None:
+                        self._send_json({"ok": False}, status=404)
+                        return
+                    from .http_tool import basic_auth_value, guess_content_type, has_header, pretty_json, set_header
+                    act = parsed.path[len("/api/http/"):]
+                    if act == "client":
+                        wb.set_client(method=body.get("method"), url=body.get("url"),
+                                      headers=body.get("headers"), body=body.get("body"))
+                        self._send_json({"ok": True, "client": wb.client_state()})
+                        return
+                    if act == "basic":
+                        self._send_json({"ok": True, "value": basic_auth_value(str(body.get("user", "")), str(body.get("password", "")))})
+                        return
+                    if act == "pretty":
+                        ok, out = pretty_json(str(body.get("body", "")))
+                        self._send_json({"ok": ok, "body": out if ok else "", "error": "" if ok else out,
+                                         "content_type": guess_content_type(str(body.get("body", "")))})
+                        return
+                    if act == "server/config":
+                        kw = {}
+                        for k in ("port", "status", "headers", "body", "echo"):
+                            if k in body:
+                                kw[k] = body[k]
+                        ok, msg = wb.server.set_config(**kw)
+                        self._send_json({"ok": ok, "msg": msg, "server": wb.server.config()})
+                        return
+                    if act == "server/start":
+                        ok, msg = wb.server.start(body.get("port"))
+                        self._send_json({"ok": ok, "msg": msg, "server": wb.server.config()})
+                        return
+                    if act == "server/stop":
+                        wb.server.stop()
+                        self._send_json({"ok": True, "msg": "HTTP 服务已停止", "server": wb.server.config()})
+                        return
+                    if act == "server/clear":
+                        wb.server.clear_logs()
+                        self._send_json({"ok": True})
+                        return
+                    self._send_json({"ok": False, "error": "unknown"}, status=404)
+                    return
                 if parsed.path == "/api/http":
                     u = str(body.get("url", "")).strip()
                     parent.store.add_history("http_url", u)
+                    hdrs = str(body.get("headers", ""))
+                    bdy = str(body.get("body", ""))
+                    wb = getattr(parent, "http_wb", None)
+                    if wb is not None:
+                        wb.set_client(method=str(body.get("method", "GET")), url=u, headers=hdrs, body=bdy)
+                    from .http_tool import guess_content_type, text_to_headers
+                    m_ = str(body.get("method", "GET")).upper()
+                    if bdy and m_ not in ("GET", "HEAD") and not any(h[0].lower() == "content-type" for h in text_to_headers(hdrs)):
+                        hdrs = (hdrs + "\n" if hdrs.strip() else "") + "Content-Type: " + guess_content_type(bdy)
                     res = run_http_request(
                         url=u,
-                        method=str(body.get("method", "GET")),
-                        headers_text=str(body.get("headers", "")),
-                        body=str(body.get("body", "")),
+                        method=m_,
+                        headers_text=hdrs,
+                        body=bdy,
                     )
                     self._send_json(res)
                     return

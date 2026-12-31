@@ -35,6 +35,7 @@ from .tools import (
 from .web import EphemeralWebServer
 from .wifi import WifiAnalyzer
 from .wifi_ui import WifiUIMixin
+from .http_ui import HttpUIMixin
 
 W, H = 320, 170
 
@@ -192,7 +193,7 @@ class _TDraw:
         return self._d.multiline_text(xy, i18n.tr(text), *args, **kwargs)
 
 
-class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin):
+class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfigUIMixin, HttpUIMixin):
     def __init__(self, preview: bool = False, web_port: int = 8089) -> None:
         self.fonts = FontPack()
         self.preview = preview
@@ -261,13 +262,13 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         self.tcp_scroll = 0
 
         # HTTP
-        self.http_methods = ["GET", "POST", "HEAD"]
         self.http_method_idx = 0
         self.http_url = (self.store.get_history("http_url") or ["https://httpbin.org/get"])[0]
         self.http_fav_idx = 0
         self.http_running = False
         self.http_result: dict[str, Any] | None = None
         self.http_scroll = 0
+        self._init_http_state()
 
         # DNS
         self.dns_name = (self.store.get_history("dns") or ["example.com"])[0]
@@ -313,6 +314,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         self.web_srv.wifi = self.wifi
         self.web_srv.serial_mgr = self.serial_mgr
         self.web_srv.netcfg = self.nc_mgr
+        self.web_srv.http_wb = self.http_wb
         self.web_srv.lang_getter = lambda: self.lang
         self.web_srv.lang_setter = lambda lang: self.set_language(lang, persist=True)
 
@@ -355,9 +357,12 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             self.s7_polling = False
         elif leaving == "ping" and self.ping_sess and self.ping_sess.running:
             self.ping_sess.stop()
+        elif leaving == "http":
+            self.http_on_leave()
         return True
 
     def toast(self, msg: str, dur: float = 2.0) -> None:
+        self._crash_toast = False
         self.toast_msg = msg
         self.toast_until = time.monotonic() + dur
 
@@ -509,6 +514,8 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
 
         # Short-press Esc: pop one step back everywhere
         if key in ("ESC", "ESC_SHORT"):
+            if self.http_leave_subview():
+                return True
             if self.wifi_leave_detail():
                 return True
             if self.netconfig_leave_subview():
@@ -692,30 +699,10 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         elif key == "D":
             self.tcp_mgr.close_all()
             self.toast("已断开所有连接")
-
-    def _key_http(self, key: str) -> None:
-        if key == "ENTER":
-            self._start_http()
-        elif key == "T":
-            self.open_editor("HTTP/HTTPS 网址", self.http_url, "http_url", lambda v: self._set_attr("http_url", "http_url", v))
-        elif key == "M":
-            self.http_method_idx = (self.http_method_idx + 1) % len(self.http_methods)
-        elif key == "S":
-            favs = self.store.get_http_favorites()
-            if favs:
-                self.http_fav_idx = (self.http_fav_idx + 1) % len(favs)
-                f = favs[self.http_fav_idx]
-                self.http_url = f["url"]
-                if f.get("method") in self.http_methods:
-                    self.http_method_idx = self.http_methods.index(f["method"])
-                self.toast(f"收藏: {f['name']}")
-        elif key == "A":
-            self.store.add_http_favorite(self.http_url[:20], self.http_methods[self.http_method_idx], self.http_url)
-            self.toast("已收藏当前请求")
         elif key == "UP":
-            self.http_scroll = max(0, self.http_scroll - 1)
+            self.tcp_scroll += 1
         elif key == "DOWN":
-            self.http_scroll += 1
+            self.tcp_scroll = max(0, self.tcp_scroll - 1)
 
     def _key_dns(self, key: str) -> None:
         if key == "ENTER":
@@ -808,22 +795,6 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
                 _, msg = self.tcp_mgr.udp_listen(max(1024, self.tcp_port))
                 self.toast(msg)
 
-    def _start_http(self) -> None:
-        if self.http_running:
-            return
-        self.http_running = True
-        self.http_scroll = 0
-        method = self.http_methods[self.http_method_idx]
-        self.store.add_history("http_url", self.http_url)
-
-        def _w() -> None:
-            res = run_http_request(self.http_url, method=method)
-            with self._lock:
-                self.http_result = res
-                self.http_running = False
-
-        threading.Thread(target=_w, daemon=True).start()
-
     def _start_dns(self) -> None:
         if self.dns_running:
             return
@@ -834,7 +805,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         self.store.add_history("dns", self.dns_name)
 
         def _w() -> None:
-            res = run_dns_query(self.dns_name, qtype=qtype, resolver=resolver)
+            res = run_dns_query(self.dns_name, qtype_str=qtype, resolver=resolver)
             with self._lock:
                 self.dns_result = res
                 self.dns_running = False
@@ -906,7 +877,8 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         elif self.confirm_active:
             self._draw_confirm_modal(draw)
 
-        if screen != "menu" and self.toast_msg and time.monotonic() < self.toast_until:
+        crash_toast = getattr(self, "_crash_toast", False) and time.monotonic() < self.toast_until
+        if (screen != "menu" or crash_toast) and self.toast_msg and time.monotonic() < self.toast_until:
             self._draw_toast(draw, self.toast_msg)
 
         if esc_progress > 0.01:
@@ -966,7 +938,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         if screen == "tcp":
             return "Enter连/听  S发  T地址  E内容  H:HEX  Esc"
         if screen == "http":
-            return "Enter请求  T网址  M方法  S收藏  A存  Esc"
+            return self._http_footer()
         if screen == "dns":
             return "Enter查询  T域名  M类型  S服务器  Esc返回"
         if screen == "trace":
@@ -1246,47 +1218,24 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         pill(draw, W - 40, 24, conn_s, self.fonts.tiny, GREEN_BG if conn_s == "在线" else ROW_BG, GREEN if conn_s == "在线" else MUTED, px=4, h=12)
 
         draw.rounded_rectangle((6, 44, W - 6, 131), radius=4, fill=ROW_BG, outline=BORDER)
-        logs = st.get("logs", [])[-5:]
+        raw_logs = st.get("logs", [])
+        self.tcp_scroll = max(0, min(self.tcp_scroll, max(0, len(raw_logs) - 5)))
+        end = len(raw_logs) - self.tcp_scroll
+        logs = []
+        for item in raw_logs[max(0, end - 5):end]:
+            if isinstance(item, dict):
+                logs.append((str(item.get("dir", "")),
+                             f"[{item.get('ts', '')}] {item.get('dir', '')} {item.get('peer', '')}: {item.get('text', '')}"))
+            else:
+                logs.append(("TX" if "TX" in str(item) else ("RX" if "RX" in str(item) else ""), str(item)))
         if not logs:
             draw.text((12, 76), "按 [Enter] 连接/监听   [S] 发送   [E] 编辑", font=self.fonts.small, fill=MUTED)
         else:
-            for i, line in enumerate(logs):
-                col = SKY if "TX" in line else (GREEN if "RX" in line else MUTED)
+            for i, (d, line) in enumerate(logs):
+                col = SKY if d == "TX" else (GREEN if d == "RX" else MUTED)
                 draw.text((10, 48 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=col)
         draw.rounded_rectangle((6, 135, W - 6, 150), radius=3, fill=CARD_BG, outline=BORDER)
         draw.text((10, 137), trunc(draw, f"发送({'HEX' if self.tcp_hex else 'TXT'}): {self.tcp_payload}", self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=TEXT)
-
-    def _draw_tool_http(self, draw: ImageDraw.ImageDraw) -> None:
-        m = self.http_methods[self.http_method_idx]
-        draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
-        mw = pill(draw, 9, 25, m, self.fonts.tiny, ACCENT_BG, ACCENT, px=4, h=12)
-        draw.text((14 + mw, 25), trunc(draw, self.http_url, self.fonts.small, W - 26 - mw), font=self.fonts.small, fill=TEXT)
-        if self.http_running:
-            draw.text((12, 74), "正在发送 HTTP 请求...", font=self.fonts.body, fill=ACCENT)
-            return
-        if not self.http_result:
-            draw.text((12, 74), "按 [Enter] 发送   [T] 网址   [S] 收藏夹", font=self.fonts.small, fill=MUTED)
-            return
-        res = self.http_result
-        if not res.get("ok"):
-            draw.text((12, 60), trunc(draw, res.get("error", "请求失败"), self.fonts.small, W - 24), font=self.fonts.small, fill=CRIMSON)
-            return
-        code = res.get("status", 0)
-        ccol = GREEN if 200 <= code < 300 else (AMBER if 300 <= code < 400 else CRIMSON)
-        tm = res.get("timings", {})
-        draw.text((8, 44), f"状态 {code} {res.get('reason', '')}  {res.get('body_bytes', 0)}B  总耗时 {tm.get('total_ms', 0)}ms", font=self.fonts.small, fill=ccol)
-        draw.text((8, 59), f"DNS:{tm.get('dns_ms', 0)} TCP:{tm.get('connect_ms', 0)} TLS:{tm.get('tls_ms', 0)} TTFB:{tm.get('ttfb_ms', 0)}ms", font=self.fonts.tiny, fill=SKY)
-        cert = res.get("cert")
-        y_box = 74
-        if cert:
-            draw.text((8, 72), trunc(draw, f"证书: {cert.get('issuer', '')} (剩{cert.get('days_left', '?')}天)", self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=GREEN)
-            y_box = 86
-        draw.rounded_rectangle((6, y_box, W - 6, 150), radius=4, fill=ROW_BG, outline=BORDER)
-        lines = (res.get("body_preview") or "").splitlines()
-        max_l = 4 if y_box < 80 else 3
-        self.http_scroll = min(self.http_scroll, max(0, len(lines) - max_l))
-        for i, line in enumerate(lines[self.http_scroll:self.http_scroll + max_l]):
-            draw.text((10, y_box + 4 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=TEXT)
 
     def _draw_tool_dns(self, draw: ImageDraw.ImageDraw) -> None:
         qtype = self.dns_type_list[self.dns_type_idx]
@@ -1342,7 +1291,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         draw.text((22, 113), "复杂点位表/长网址可用手机网页端 :8089 编辑", font=self.fonts.tiny, fill=DIM)
 
     def _draw_toast(self, draw: ImageDraw.ImageDraw, msg: str) -> None:
-        tw = min(W - 24, int(draw.textlength(msg, font=self.fonts.small)) + 16)
+        tw = min(W - 24, int(draw.textlength(msg, font=self.fonts.small) + 0.999) + 18)
         x0 = (W - tw) // 2
         draw.rounded_rectangle((x0, 128, x0 + tw, 148), radius=5, fill=(28, 36, 56), outline=ACCENT)
         draw.text((x0 + 8, 132), trunc(draw, msg, self.fonts.small, tw - 16), font=self.fonts.small, fill=TEXT)
@@ -1436,6 +1385,61 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             {"ts": "22:30:05", "dir": "RX", "ascii": "TEMP=26.4C HUM=51%", "hex": "54 45 4D 50", "len": 18},
         ]
 
+    # ------------------------------------------------------------------
+    # Crash safety net
+    # ------------------------------------------------------------------
+    def _guard(self, fn: Callable[[], Any], default: Any) -> Any:
+        """Run fn; on error log the traceback, toast, and go back to the main menu."""
+        try:
+            return fn()
+        except Exception:
+            import traceback
+            tb = traceback.format_exc()
+            try:
+                self._write_crash_log(tb)
+            except Exception:
+                pass
+            try:
+                self._recover_from_crash()
+            except Exception:
+                self.nav_stack = ["menu"]
+            return default
+
+    def _write_crash_log(self, tb: str) -> None:
+        from .storage import get_data_dir
+        path = get_data_dir() / "crash.log"
+        limit = 256 * 1024
+        if path.exists() and path.stat().st_size > limit:
+            old = path.with_name("crash.log.1")
+            try:
+                old.unlink()
+            except FileNotFoundError:
+                pass
+            path.rename(old)
+        screen = "?".join(self.nav_stack) if getattr(self, "nav_stack", None) else "?"
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} v{__version__} screen={screen} =====\n")
+            f.write(tb.rstrip() + "\n")
+
+    def _recover_from_crash(self) -> None:
+        self.edit_active = False
+        self.confirm_active = False
+        self.http_view = "main"
+        while len(self.nav_stack) > 1:
+            self.pop_screen()
+        self.nav_stack = ["menu"]
+        msg = "Tool error, back to menu (crash.log)" if self.lang == "en" else "功能出错，已返回主菜单 (crash.log)"
+        self.toast_msg = msg
+        self.toast_until = time.monotonic() + 4.0
+        self._crash_toast = True
+
+    def _error_frame(self) -> Image.Image:
+        img = Image.new("RGB", (W, H), BG)
+        d = ImageDraw.Draw(img)
+        msg = "Render error" if self.lang == "en" else "界面绘制出错"
+        d.text((20, 70), msg, font=self.fonts.body, fill=CRIMSON)
+        return img
+
     def run(self) -> None:
         fb = Framebuffer("/dev/fb0")
         kb = KeyboardInput(long_press_s=0.75)
@@ -1443,21 +1447,25 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         try:
             while True:
                 self._plc_tick()
-                fb.blit_pil(self.render(esc_progress=kb.esc_hold_progress()))
+                fb.blit_pil(self._guard(lambda: self.render(esc_progress=kb.esc_hold_progress()), None)
+                            or self._error_frame())
                 logo_live = (self.current_screen() == "menu" and self._menu_index() == 0
                              and not self.edit_active)
-                ev = kb.read_event(timeout=0.085 if logo_live else 0.14, text_mode=self.edit_active)
+                ev = kb.read_event(timeout=0.085 if logo_live else 0.14, text_mode=self.edit_active or self.body_edit_active)
                 if ev is None:
                     continue
                 kind, val = ev
                 if self.edit_active:
-                    if not self.handle_edit_event(kind, val):
+                    if not self._guard(lambda: self.handle_edit_event(kind, val), True):
+                        break
+                elif self.body_edit_active:
+                    if not self._guard(lambda: self.handle_body_event(kind, val), True):
                         break
                 else:
                     if kind == "KEY":
                         was_menu = self.current_screen() == "menu" and not self.confirm_active
                         before = self._menu_index()
-                        if not self.handle_key(val):
+                        if not self._guard(lambda: self.handle_key(val), True):
                             break
                         if (was_menu and self.current_screen() == "menu"
                                 and before != self._menu_index()
@@ -1470,6 +1478,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             self.serial_mgr.close()
             self.wifi.close()
             self.tcp_mgr.close_all()
+            self.http_wb.server.stop()
             self.web_srv.stop()
             kb.close()
             fb.close()
