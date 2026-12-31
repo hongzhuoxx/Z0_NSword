@@ -1,8 +1,8 @@
-# Z0_NSword（网剑）v0.2.9 上架 Cardputer Zero 商店说明
+# Z0_NSword（网剑）v0.2.10 上架 Cardputer Zero 商店说明
 
 ## 商店元数据核对
 
-- **Package**: `netsword` (`0.2.9`, `arm64`)
+- **Package**: `netsword` (`0.2.10`, `arm64`)
 - **分类（Category）**: `System Tools`
 - **许可证（License）**: `GPL-3.0-only`
 - **权限（Permissions）**: 仅 `network: true`，其余（含 `background_service`）全部为 `false`
@@ -11,7 +11,22 @@
 
 本应用完全以普通桌面用户运行，无需 root、无 sudoers、无后台常驻服务。
 
-v0.2.1 起新增「网络配置」：安装脚本 `DEBIAN/postinst` 写入 `/etc/polkit-1/rules.d/49-netsword.rules`（仅允许 netdev/sudo 组成员使用 NetworkManager 的 network-control、settings.modify.system、settings.modify.own、settings.modify.global-dns 四项授权），`DEBIAN/postrm` 在卸载时删除该规则；与已上架的 Z0_ClashAP 非 root 版做法一致，deb 包内不含 /etc/polkit-1 文件。
+v0.2.1 起新增「网络配置」：授权规则仅允许 netdev/sudo 组成员使用 NetworkManager 的 network-control、settings.modify.system、settings.modify.own、settings.modify.global-dns 四项授权。
+
+## 商店预检与 polkit 安装说明
+
+商店检测来自 CardputerZero/dev-portal 的 site/debparse.js，扫描 preinst、postinst、prerm、postrm。删除检查会把 rm 后直接写任何绝对路径的操作视为错误；权限检查也会把普通的 chmod 0644 标记为警告。此外还检测下载后直接执行、base64 解码、netcat、写入设备、磁盘格式化、认证文件、计划任务和服务启动。
+
+商店的安装路径策略不允许 deb 直接安装到 usr/share/polkit-1/rules.d/ 或 etc/polkit-1/rules.d/。因此 v0.2.10 起：
+
+- 规则保存在允许的 /usr/share/netsword/49-netsword.rules，随软件包更新和卸载。
+- postinst 使用 umask 022 创建权限为 0644 的新文件，再原子替换 /etc/polkit-1/rules.d/49-netsword.rules，不执行 chmod。从 0.2.9 升级时替换原路径上的旧文件，只有一份生效的规则。
+- 升级过程保留生效规则；卸载或清除软件包时，postrm 通过固定路径变量只删除该规则及可能残留的临时文件，撤销授权。
+- 运行 python3 scripts/check-store.py --strict netsword_0.2.10_arm64.deb 可同时检查网页预检、CI 维护脚本规则、安装路径、文件权限和 root 服务。scripts/build-deb.sh 会自动运行此检查。
+
+## v0.2.10 变更
+
+- 修复商店预检中维护脚本的警告和错误，新增本地商店预检。
 
 ## v0.2.9 变更
 

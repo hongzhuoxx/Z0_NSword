@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="0.2.9"
+VERSION="0.2.10"
 PKG_NAME="netsword_${VERSION}_arm64.deb"
 STAGE="${ROOT_DIR}/pkg_stage_tmp"
 
@@ -37,7 +37,11 @@ cp "${ROOT_DIR}/packaging/usr/share/APPLaunch/applications/netsword.desktop" "${
 cp "${ROOT_DIR}/packaging/usr/share/APPLaunch/bin/NetSword" "${STAGE}/usr/share/APPLaunch/bin/NetSword"
 chmod 0755 "${STAGE}/usr/share/APPLaunch/bin/NetSword"
 
+cp "$ROOT_DIR/packaging/49-netsword.rules" "$STAGE/usr/share/netsword/49-netsword.rules"
+chmod 0644 "$STAGE/usr/share/netsword/49-netsword.rules"
+
 dpkg-deb --build --root-owner-group "${STAGE}" "${ROOT_DIR}/${PKG_NAME}"
+python3 "$ROOT_DIR/scripts/check-store.py" --strict "$ROOT_DIR/$PKG_NAME"
 sha256sum "${ROOT_DIR}/${PKG_NAME}" > "${ROOT_DIR}/${PKG_NAME}.sha256"
 rm -rf "${STAGE}"
 echo "Built ${ROOT_DIR}/${PKG_NAME}"

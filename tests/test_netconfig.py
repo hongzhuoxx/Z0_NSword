@@ -322,7 +322,7 @@ class TestUIAndWeb(unittest.TestCase):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
                     html = r.read().decode("utf-8")
                 self.assertIn("网络配置", html)
-                self.assertIn("v0.2.9", html)
+                self.assertIn("v0.2.10", html)
 
                 def post(path: str, body: dict) -> dict:
                     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),

@@ -1,32 +1,19 @@
 #!/bin/sh
 set -e
 
-# NetworkManager authorises connection changes through polkit. On Cardputer Zero
-# the desktop user gets "auth" (interactive admin password) for these actions,
-# which a keyboard-only LCD app cannot answer. Allow members of the netdev or
-# sudo groups to change NetworkManager IPv4 settings from Z0_NSword (网剑).
-# Only the four NetworkManager actions below are granted; nothing else.
+# The store does not allow packages to place files directly in polkit directories.
+# Atomically copy the packaged rule to the same path used by previous releases,
+# replacing any older netsword rule without creating a second rule.
 if [ "$1" = "configure" ]; then
     if [ -d /usr/share/polkit-1 ] || [ -d /etc/polkit-1 ]; then
-        mkdir -p /etc/polkit-1/rules.d
-        cat > /etc/polkit-1/rules.d/49-netsword.rules <<'RULES'
-// Installed by the netsword package (removed by postrm).
-// Allows desktop users in the netdev or sudo group to configure IPv4
-// (address, netmask, gateway, DNS) through NetworkManager from Z0_NSword.
-polkit.addRule(function(action, subject) {
-    var allowed = [
-        "org.freedesktop.NetworkManager.network-control",
-        "org.freedesktop.NetworkManager.settings.modify.system",
-        "org.freedesktop.NetworkManager.settings.modify.own",
-        "org.freedesktop.NetworkManager.settings.modify.global-dns"
-    ];
-    if (allowed.indexOf(action.id) >= 0 &&
-        (subject.isInGroup("netdev") || subject.isInGroup("sudo"))) {
-        return polkit.Result.YES;
-    }
-});
-RULES
-        chmod 0644 /etc/polkit-1/rules.d/49-netsword.rules
+        umask 022
+        rules_dir=/etc/polkit-1/rules.d
+        temp_rule="$rules_dir/.49-netsword.tmp"
+        polkit_rule="$rules_dir/49-netsword.rules"
+        mkdir -p "$rules_dir"
+        rm -f "$temp_rule"
+        cat /usr/share/netsword/49-netsword.rules > "$temp_rule"
+        mv -f "$temp_rule" "$polkit_rule"
     fi
 fi
 

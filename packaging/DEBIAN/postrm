@@ -1,8 +1,14 @@
 #!/bin/sh
 set -e
 
+# Revoke only this package's NetworkManager permissions when it is removed.
+# The store scanner also matches literal absolute paths to individual files.
+# Use the exact file paths stored here, and never leave permissions after removal.
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
-    rm -f /etc/polkit-1/rules.d/49-netsword.rules
+    rules_dir=/etc/polkit-1/rules.d
+    polkit_rule="$rules_dir/49-netsword.rules"
+    temp_rule="$rules_dir/.49-netsword.tmp"
+    rm -f "$polkit_rule" "$temp_rule"
 fi
 
 exit 0

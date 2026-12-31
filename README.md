@@ -1,6 +1,11 @@
-# Z0_NSword（网剑）v0.2.9
+# Z0_NSword（网剑）v0.2.10
 
 专为 **M5Stack Cardputer Zero** 打造的纯非 root **网络侦测 + 网络诊断 + 协议调试 + 工业 PLC 调试**口袋工具箱，原生 320×170 中文界面 + 临时手机网页端（`:8089`）。
+
+## v0.2.10 核心更新
+
+- 调整安装和卸载脚本，使其通过 Cardputer Zero 商店预检；网络配置的授权范围不变。
+- 构建时自动执行商店预检。
 
 ## v0.2.9 核心更新
 
@@ -56,7 +61,7 @@
   - 有线网卡尚无保存的配置时，保存时自动创建 `netsword-<网卡>` 配置。
   - 常用方案：内置「自动 DHCP」「PLC 常用 192.168.0.200/24」「工控常用 192.168.1.200/24」，可把当前设置保存为自定义方案（`~/.local/share/netsword/ip_presets.json`，机身与网页端共用）。
   - 应用前弹出确认窗口；支持一键恢复 DHCP；权限或状态错误会显示中文提示。
-  - 权限：安装时由 `postinst` 写入 `/etc/polkit-1/rules.d/49-netsword.rules`，仅允许 `netdev` / `sudo` 组成员执行 NetworkManager 的 4 项网络配置授权；卸载时由 `postrm` 删除。应用本身仍以普通用户运行，无 sudoers、无后台服务。
+  - 权限：授权规则随包安装到 /usr/share/netsword/49-netsword.rules，安装时复制到 /etc/polkit-1/rules.d/49-netsword.rules。仅允许 netdev / sudo 组成员执行 NetworkManager 的 4 项网络配置授权；卸载时删除该规则。应用本身仍以普通用户运行，无 sudoers、无后台服务。从旧版本升级时原位替换同一文件，不会重复生成规则。
 - 手机网页端新增「网络配置」页签。
 
 ## v0.2.0 核心更新
