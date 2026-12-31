@@ -36,7 +36,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <body>
 <header>
   <div><h1>Z0_NSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.7 · 临时网页端</small></div>
+  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.8 · 临时网页端</small></div>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -138,6 +138,16 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
       <input id="hsPort" value="8080" style="width:80px" placeholder="端口">
       <button class="btn" id="hsToggle" onclick="hsToggle()">启动服务</button>
       <button class="btn sec" onclick="hsClear()">清空日志</button>
+    </div>
+    <div class="row">
+      <label for="hsHost">监听 IP</label>
+      <input id="hsHost" type="text" value="*" placeholder="* = 所有地址" style="width:150px" oninput="HSHOSTDIRTY=true">
+      <select id="hsHostChoice" onchange="if(this.value!==''){document.getElementById('hsHost').value=this.value;HSHOSTDIRTY=true;}" style="width:auto">
+        <option value="">选择本机 IP</option>
+        <option value="*">* = 所有地址</option>
+      </select>
+      <button class="btn sec" onclick="hsSaveHost()">保存监听 IP</button>
+      <small>*、0.0.0.0 或留空 = 所有地址</small>
     </div>
     <div class="row" id="hsUrls"></div>
     <div class="row"><b>响应设置</b>
@@ -855,7 +865,7 @@ document.addEventListener("DOMContentLoaded", function(){
 <script>
 var HTTPMETA={presets:[],templates:[],logs:[]};
 var HTTPPANE="c";
-var HSLOADED=false;
+var HSLOADED=false;var HSHOSTDIRTY=false;
 function httpMode(m){HTTPPANE=m;document.getElementById("httpClientPane").classList.toggle("hidden",m!=="c");document.getElementById("httpServerPane").classList.toggle("hidden",m!=="s");document.getElementById("hcTabC").className=m==="c"?"btn":"btn sec";document.getElementById("hcTabS").className=m==="s"?"btn":"btn sec";if(m==="s")loadHttpState(true);}
 function updLen(){var b=document.getElementById("httpBody").value;document.getElementById("httpBodyLen").textContent=new TextEncoder().encode(b).length+" B";}
 function appendLine(id,line){var t=document.getElementById(id);t.value=(t.value.replace(/\s+$/,"")?(t.value.replace(/\s+$/,"")+"\n"):"")+line;}
@@ -867,16 +877,19 @@ async function addPreset(tid,sid){var i=parseInt(document.getElementById(sid).va
 function useTpl(tid,sid){var i=parseInt(document.getElementById(sid).value,10);var t=HTTPMETA.templates[i];if(!t)return;document.getElementById(tid).value=t.body;updLen();}
 async function prettyBody(tid){var r=await fetch("/api/http/pretty",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body:document.getElementById(tid).value})});var d=await r.json();if(d.ok){document.getElementById(tid).value=d.body;updLen();}else{alert("JSON 格式错误: "+d.error);}}
 function fillSel(id,items){var s=document.getElementById(id);if(s.options.length)return;s.innerHTML=items.map(function(p,i){return "<option value='"+i+"'>"+esc(p.label)+"</option>";}).join("");}
-function hsCfgFromForm(){var st=document.getElementById("hsStatusCustom").value.trim()||document.getElementById("hsStatus").value;return {port:document.getElementById("hsPort").value,status:st,headers:document.getElementById("hsHeaders").value,body:document.getElementById("hsBody").value,echo:document.getElementById("hsEcho").checked};}
+function hsCfgFromForm(){var st=document.getElementById("hsStatusCustom").value.trim()||document.getElementById("hsStatus").value;var hsCfg=HSHOSTCFG();return Object.assign(hsCfg,{port:document.getElementById("hsPort").value,status:st,headers:document.getElementById("hsHeaders").value,body:document.getElementById("hsBody").value,echo:document.getElementById("hsEcho").checked});}
 async function hsPost(path,obj){var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(obj||{})});return await r.json();}
-async function hsSave(){var d=await hsPost("/api/http/server/config",hsCfgFromForm());if(!d.ok)alert(d.msg);HSLOADED=false;loadHttpState(true);}
-async function hsToggle(){var running=document.getElementById("hsToggle").dataset.run==="1";var d;if(running){d=await hsPost("/api/http/server/stop");}else{await hsPost("/api/http/server/config",hsCfgFromForm());d=await hsPost("/api/http/server/start",{port:document.getElementById("hsPort").value});}if(!d.ok)alert(d.msg);loadHttpState(false);}
+async function hsSave(){var cfg=hsCfgFromForm();var d=await hsPost("/api/http/server/config",cfg);if(!d.ok)alert(d.msg);else if("host" in cfg)HSHOSTDIRTY=false;HSLOADED=false;loadHttpState(true);}
+async function hsToggle(){var running=document.getElementById("hsToggle").dataset.run==="1";var d;if(running){d=await hsPost("/api/http/server/stop");}else{var cfg=hsCfgFromForm();d=await hsPost("/api/http/server/config",cfg);if(d.ok){if("host" in cfg)HSHOSTDIRTY=false;d=await hsPost("/api/http/server/start",{port:document.getElementById("hsPort").value});}}if(!d.ok)alert(d.msg);loadHttpState(false);}
+function HSHOSTCFG(){return HSHOSTDIRTY?{host:document.getElementById("hsHost").value}:{}}
+async function hsSaveHost(){var d=await hsPost("/api/http/server/config",{host:document.getElementById("hsHost").value});if(!d.ok){alert(d.msg);}else{HSHOSTDIRTY=false;document.getElementById("hsHost").value=d.server.host;if(d.server.running&&d.server.host!==d.server.active_host)alert(d.msg);}loadHttpState(false);}
+function syncHsHost(d){var sv=d.server;if(!HSHOSTDIRTY)document.getElementById("hsHost").value=sv.host||"*";var sel=document.getElementById("hsHostChoice");var opts=[["*","* = 所有地址"]];(d.listen_addresses||[]).forEach(function(a){opts.push([a.ip,(a.iface?a.iface+" ":"")+a.ip]);});var sig=JSON.stringify(opts);if(sel.dataset.sig!==sig){sel.dataset.sig=sig;sel.textContent="";var first=document.createElement("option");first.value="";first.textContent="选择本机 IP";sel.appendChild(first);opts.forEach(function(o){var e=document.createElement("option");e.value=o[0];e.textContent=o[1];sel.appendChild(e);});}var ep=sv.listen_address||((sv.host||"*")+":"+sv.port);var h=sv.running?sv.active_host:sv.host;var text="监听: "+ep+(h==="*"?" (所有地址)":"");if(!sv.running)text="监听 IP 设置: "+ep+(h==="*"?" (所有地址)":"");if(sv.running&&sv.host!==sv.active_host)text+=" | 重启后: "+sv.host;var urls=sv.running?(sv.urls||[]):(sv.configured_urls||[]);if(urls.length)text+=(sv.running?" | URL: ":" | 预计 URL: ")+urls.join("  ");if(sv.error)text+=" | "+sv.error;document.getElementById("hsUrls").textContent=text;}
 async function hsClear(){await hsPost("/api/http/server/clear");loadHttpState(false);}
 function renderHsLogs(logs){HTTPMETA.logs=logs;var h="<table style='width:100%;font-size:12px'><tr><th>时间</th><th>客户端</th><th>方法</th><th>路径</th><th>大小</th></tr>";logs.forEach(function(e,i){h+="<tr onclick='hsShow("+i+")' style='cursor:pointer'><td>"+esc(e.time)+"</td><td>"+esc(e.client)+"</td><td>"+esc(e.method)+"</td><td>"+esc(e.path)+"</td><td>"+e.size+"B</td></tr>";});document.getElementById("hsLogs").innerHTML=h+"</table>";}
 function hsShow(i){var e=HTTPMETA.logs[i];if(!e)return;document.getElementById("hsDetail").textContent=e.time+" "+e.client+" "+e.method+" "+e.path+"\n\n"+e.headers.map(function(p){return p[0]+": "+p[1];}).join("\n")+"\n\n"+(e.body||"(空)");}
 async function loadHttpState(fill){try{var r=await fetch("/api/http/state");var d=await r.json();if(!d.ok)return;HTTPMETA.presets=d.presets;HTTPMETA.templates=d.templates;["httpPreset","hsPreset"].forEach(function(id){fillSel(id,d.presets);});["httpTpl","hsTpl"].forEach(function(id){fillSel(id,d.templates);});
- var sv=d.server;document.getElementById("hsState").textContent=sv.running?"运行中":"已停止";var tg=document.getElementById("hsToggle");tg.dataset.run=sv.running?"1":"0";tg.textContent=sv.running?"停止服务":"启动服务";document.getElementById("hsUrls").textContent=sv.running?("监听: "+sv.urls.join("  ")):(sv.error||"");document.getElementById("hsCount").textContent="共 "+sv.count+" 个请求";renderHsLogs(d.logs||[]);
- if(fill||!HSLOADED){document.getElementById("hsPort").value=sv.port;document.getElementById("hsEcho").checked=!!sv.echo;var sel=document.getElementById("hsStatus");if([].some.call(sel.options,function(o){return o.value===String(sv.status);})){sel.value=String(sv.status);document.getElementById("hsStatusCustom").value="";}else{document.getElementById("hsStatusCustom").value=sv.status;}document.getElementById("hsHeaders").value=sv.headers.map(function(p){return p[0]+": "+p[1];}).join("\n");document.getElementById("hsBody").value=sv.body;HSLOADED=true;
+ var sv=d.server;document.getElementById("hsState").textContent=sv.running?"运行中":"已停止";var tg=document.getElementById("hsToggle");tg.dataset.run=sv.running?"1":"0";tg.textContent=sv.running?"停止服务":"启动服务";syncHsHost(d);document.getElementById("hsCount").textContent="共 "+sv.count+" 个请求";renderHsLogs(d.logs||[]);
+ if(fill||!HSLOADED){if(!HSHOSTDIRTY)document.getElementById("hsHost").value=sv.host||"*";document.getElementById("hsPort").value=sv.port;document.getElementById("hsEcho").checked=!!sv.echo;var sel=document.getElementById("hsStatus");if([].some.call(sel.options,function(o){return o.value===String(sv.status);})){sel.value=String(sv.status);document.getElementById("hsStatusCustom").value="";}else{document.getElementById("hsStatusCustom").value=sv.status;}document.getElementById("hsHeaders").value=sv.headers.map(function(p){return p[0]+": "+p[1];}).join("\n");document.getElementById("hsBody").value=sv.body;HSLOADED=true;
   var c=d.client;if(c.url){document.getElementById("httpUrl").value=c.url;document.getElementById("httpMethod").value=c.method;document.getElementById("httpHeaders").value=c.headers.map(function(p){return p[0]+": "+p[1];}).join("\n");document.getElementById("httpBody").value=c.body;updLen();}}
 }catch(e){}}
 setInterval(function(){var t=document.getElementById("tab-http");if(t&&!t.classList.contains("hidden")&&HTTPPANE==="s")loadHttpState(false);},1500);

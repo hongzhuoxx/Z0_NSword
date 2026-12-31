@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from . import __version__
+from .listeners import listen_endpoint, normalize_listen_host
 
 HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
 
@@ -156,6 +157,21 @@ class _DualStackHTTPServer(ThreadingHTTPServer):
         return request, addr
 
 
+class _SpecificHTTPIPv4Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = str(self.server_address[0])
+        self.server_port = self.server_address[1]
+
+
+class _SpecificHTTPIPv6Server(_SpecificHTTPIPv4Server):
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        super().server_bind()
+
+
 class HttpTestServer:
     """Small configurable HTTP server for testing clients (non-root, port >= 1024)."""
 
@@ -164,6 +180,10 @@ class HttpTestServer:
         self._srv: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port = 8080
+        self.host = "*"
+        self.active_host = "*"
+        self.on_host_change = None
+        self._url_cache = None
         self.status = 200
         self.resp_headers: list[list[str]] = [["Content-Type", "text/plain; charset=utf-8"]]
         self.resp_body = "Hello from Z0_NSword"
@@ -183,6 +203,10 @@ class HttpTestServer:
             return {
                 "running": self.running,
                 "port": self.port,
+                "host": self.host,
+                "active_host": self.active_host if self.running else None,
+                "listen_address": listen_endpoint(self.active_host if self.running else self.host,
+                                                  self._srv.server_address[1] if self._srv else self.port),
                 "status": self.status,
                 "headers": [list(h) for h in self.resp_headers],
                 "body": self.resp_body,
@@ -190,11 +214,70 @@ class HttpTestServer:
                 "count": self.count,
                 "error": self.error,
                 "urls": self.urls() if self.running else [],
+                "configured_urls": self.display_urls(),
             }
 
-    def set_config(self, *, port: Any = None, status: Any = None, headers: Any = None,
-                   body: Any = None, echo: Any = None) -> tuple[bool, str]:
+    def restore_host(self, store) -> None:
+        try:
+            self.host = normalize_listen_host(store.state.get("http_server_host", "*"))
+        except ValueError:
+            self.host = "*"
+
+        def save(host: str) -> None:
+            previous = store.state.get("http_server_host", "*")
+            store.state["http_server_host"] = host
+            try:
+                store.save()
+            except Exception:
+                store.state["http_server_host"] = previous
+                raise
+
+        self.on_host_change = save
+
+    def set_host(self, host: Any) -> tuple[bool, str]:
+        from .http_bind import validate_device_listen_host
         with self._lock:
+            try:
+                h = validate_device_listen_host(host)
+            except ValueError as e:
+                return False, str(e)
+            if h != self.host and self.on_host_change:
+                try:
+                    self.on_host_change(h)
+                except OSError as e:
+                    return False, f"保存监听 IP 失败: {e.strerror or e}"
+            self.host = h
+            self.error = ""
+            self._url_cache = None
+            if self.running and h != self.active_host:
+                return True, "已保存，重新启动监听后生效"
+            return True, f"监听 IP: {h}"
+
+    def set_config(self, *, port: Any = None, status: Any = None, headers: Any = None,
+                   body: Any = None, echo: Any = None, host: Any = None) -> tuple[bool, str]:
+        with self._lock:
+            if host is not None:
+                from .http_bind import validate_device_listen_host
+                try:
+                    host = validate_device_listen_host(host)
+                except ValueError as e:
+                    return False, str(e)
+                if port is not None:
+                    ok, p, msg = validate_server_port(port)
+                    if not ok:
+                        return False, msg
+                    if self.running and p != self.port:
+                        return False, "请先停止服务再修改端口"
+                if status is not None:
+                    try:
+                        st = int(str(status).strip())
+                    except Exception:
+                        return False, "状态码无效"
+                    if not 100 <= st <= 599:
+                        return False, "状态码需在 100-599"
+                ok, msg = self.set_host(host)
+                if not ok:
+                    return False, msg
             if port is not None:
                 ok, p, msg = validate_server_port(port)
                 if not ok:
@@ -222,15 +305,26 @@ class HttpTestServer:
 
     def urls(self) -> list[str]:
         port = self._srv.server_address[1] if self._srv else self.port
+        host = self.active_host if self._srv else self.host
+        if host != "*":
+            return [f"http://{listen_endpoint(host, port)}"]
         urls = [f"http://{ip}:{port}" for ip in local_ipv4_addresses()]
         urls.append(f"http://127.0.0.1:{port}")
         return urls
+
+    def display_urls(self) -> list[str]:
+        host = self.active_host if self._srv else self.host
+        key = (host, self.port, self.running)
+        now = time.monotonic()
+        if self._url_cache is None or self._url_cache[0] != key or now - self._url_cache[1] >= 3:
+            self._url_cache = (key, now, self.urls())
+        return list(self._url_cache[2])
 
     # ---- lifecycle ----------------------------------------------------
     def start(self, port: Any = None) -> tuple[bool, str]:
         with self._lock:
             if self.running:
-                return True, f"已在监听 :{self.port}"
+                return True, f"已在监听 {listen_endpoint(self.active_host, self.port)}"
             if port is not None:
                 ok, p, msg = validate_server_port(port)
                 if not ok:
@@ -241,6 +335,12 @@ class HttpTestServer:
             if not ok:
                 self.error = msg
                 return False, msg
+            from .http_bind import validate_device_listen_host
+            try:
+                host = validate_device_listen_host(self.host)
+            except ValueError as e:
+                self.error = str(e)
+                return False, self.error
             owner = self
 
             class Handler(BaseHTTPRequestHandler):
@@ -259,7 +359,17 @@ class HttpTestServer:
 
             try:
                 srv = None
-                if socket.has_ipv6:
+                if host != "*":
+                    if ":" in host:
+                        addr = host.split("%", 1)[0]
+                        scope = 0
+                        if "%" in host:
+                            zone = host.split("%", 1)[1]
+                            scope = int(zone) if zone.isdigit() else socket.if_nametoindex(zone)
+                        srv = _SpecificHTTPIPv6Server((addr, self.port, 0, scope), Handler)
+                    else:
+                        srv = _SpecificHTTPIPv4Server((host, self.port), Handler)
+                elif socket.has_ipv6:
                     try:
                         srv = _DualStackHTTPServer(("::", self.port), Handler)
                     except OSError as e:
@@ -273,11 +383,13 @@ class HttpTestServer:
                 return False, self.error
             srv.daemon_threads = True
             self._srv = srv
+            self.active_host = host
+            self._url_cache = None
             self.error = ""
             self._thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.5},
                                             daemon=True, name="netsword-http-server")
             self._thread.start()
-            return True, f"HTTP 服务已启动 :{self.port}"
+            return True, f"HTTP 服务已启动 {listen_endpoint(host, self.port)}"
 
     def stop(self) -> None:
         with self._lock:

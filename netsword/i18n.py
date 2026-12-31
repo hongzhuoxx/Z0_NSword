@@ -780,6 +780,19 @@ PHRASES.update({'* = 所有地址；可输入 IP 或 IP:端口': '* = all addres
  '本机: ': 'Local: ',
  '无法创建监听服务': 'Cannot create listener'})
 
+PHRASES.update({'监听 IP: * = 所有地址，或输入本机 IP': 'Listen IP: * = all addresses, or enter a local IP',
+ '本机不存在此 IP: ': 'This IP does not exist on the device: ',
+ '保存监听 IP 失败: ': 'Failed to save listen IP: ',
+ '保存监听 IP': 'Save listen IP',
+ '选择本机 IP': 'Choose a local IP',
+ '监听 IP 设置: ': 'Configured listen address: ',
+ '监听 IP: ': 'Listen IP: ',
+ '[T] 监听: ': '[T] Listening: ',
+ '重启后: ': 'After restart: ',
+ '预计 URL: ': 'URL when started: ',
+ '已在监听 ': 'Already listening ',
+ 'G启停 T监听IP N切换 P端口 O响应 Tab客户端': 'G Start/Stop T Listen IP N Next P Port O Response Tab Client'})
+
 _SORTED = sorted(PHRASES.items(), key=lambda kv: len(kv[0]), reverse=True)
 
 _COUNT_RE = re.compile(r"(\d)\s*[台个条]")

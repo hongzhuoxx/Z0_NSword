@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 from .http_tool import (
@@ -53,6 +54,7 @@ class HttpUIMixin:
     # ------------------------------------------------------------------
     def _init_http_state(self) -> None:
         self.http_wb = HttpWorkbench()
+        self.http_wb.server.restore_host(self.store)
         self.http_methods = list(HTTP_METHODS)
         self.http_wb.url = self.http_url
         self.http_mode = 0          # 0 client, 1 server
@@ -389,6 +391,18 @@ class HttpUIMixin:
                 _, msg = srv.toggle()
                 self.toast(msg)
             threading.Thread(target=_w, daemon=True).start()
+        elif key in ("T", "B"):
+            from .http_bind import device_addresses
+            choices = ["*"] + [x["ip"] for x in device_addresses()]
+            self.open_editor("监听 IP: * = 所有地址，或输入本机 IP", srv.host, choices,
+                             self._set_http_listen_host, allow_empty=True)
+        elif key == "N":
+            from .http_bind import device_addresses
+            # Cycle through all addresses and the device's current IPv4 addresses.
+            choices = ["*"] + [x["ip"] for x in device_addresses() if ":" not in x["ip"]]
+            idx = choices.index(srv.host) if srv.host in choices else -1
+            ok, msg = srv.set_host(choices[(idx + 1) % len(choices)])
+            self.toast(msg, 2.0 if ok else 3.5)
         elif key == "P":
             if srv.running:
                 self.toast("请先停止服务再修改端口")
@@ -417,6 +431,18 @@ class HttpUIMixin:
             self.http_log_detail = ordered[min(self.http_log_sel, len(ordered) - 1)]
             self.http_view = "logdetail"
             self.http_detail_scroll = 0
+
+    def _set_http_listen_host(self, value: str) -> None:
+        srv = self.http_wb.server
+        v = value.strip()
+        if v.count(":") == 1 or (v.startswith("[") and "]:" in v):
+            host, port = v.rsplit(":", 1)
+            ok, msg = srv.set_config(port=port, host=host)
+        else:
+            ok, msg = srv.set_host(v)
+        if not ok:
+            srv.error = msg
+        self.toast(msg, 2.0 if ok else 3.5)
 
     def _key_http_srv_resp(self, key: str) -> None:
         srv = self.http_wb.server
@@ -653,31 +679,44 @@ class HttpUIMixin:
         self._draw_lines_box(draw, self._detail_lines(res))
 
     def _draw_http_server(self, draw) -> None:
+        from .listeners import listen_endpoint
         srv = self.http_wb.server
         running = srv.running
-        self._draw_http_tabs(draw, f":{srv.port}")
+        host = srv.active_host if running else srv.host
+        port = srv.port
+        self._draw_http_tabs(draw, f":{port}")
         st = "运行中" if running else "已停止"
         _pill(draw, 236, 23, st, self.fonts.tiny, GREEN_BG if running else ROW_BG, GREEN if running else MUTED, px=4, h=13)
-        if running:
-            urls = srv.urls()
-            draw.text((8, 39), _trunc(draw, "监听: " + "  ".join(urls[:2]), self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=GREEN)
-        elif srv.error:
-            draw.text((8, 39), _trunc(draw, srv.error, self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=CRIMSON)
+        header = f"[T] 监听: {listen_endpoint(host, port)}"
+        if host == "*":
+            header += " (所有地址)"
+        if running and srv.host != srv.active_host:
+            header += f"  重启后: {srv.host}"
+        draw.text((8, 39), _trunc(draw, header, self.fonts.tiny, W - 16), font=self.fonts.tiny,
+                  fill=GREEN if running else TEXT)
+        urls = srv.display_urls()
+        if srv.error and not running:
+            draw.text((8, 51), _trunc(draw, srv.error, self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=CRIMSON)
         else:
-            draw.text((8, 39), "按 [G] 启动服务  [P] 端口  [O] 响应设置", font=self.fonts.tiny, fill=MUTED)
+            idx = int(time.monotonic() / 3) % len(urls)
+            url = urls[idx]
+            if len(urls) > 1:
+                url += f"  ({idx + 1}/{len(urls)})"
+            draw.text((8, 51), _trunc(draw, ("URL: " if running else "预计 URL: ") + url,
+                                      self.fonts.tiny, W - 16), font=self.fonts.tiny, fill=GREEN if running else MUTED)
         echo = "开" if srv.echo else "关"
-        draw.text((8, 51), f"响应 {srv.status}  回显[E] {echo}  共 {srv.count} 个请求", font=self.fonts.tiny, fill=SKY)
-        draw.rounded_rectangle((6, 64, W - 6, 150), radius=4, fill=ROW_BG, outline=BORDER)
+        draw.text((8, 63), f"响应 {srv.status}  回显[E] {echo}  共 {srv.count} 个请求", font=self.fonts.tiny, fill=SKY)
+        draw.rounded_rectangle((6, 76, W - 6, 150), radius=4, fill=ROW_BG, outline=BORDER)
         logs = list(reversed(srv.get_logs()))
         if not logs:
-            draw.text((12, 98), "等待请求... 日志会显示在这里", font=self.fonts.small, fill=MUTED)
+            draw.text((12, 105), "等待请求... 日志会显示在这里", font=self.fonts.small, fill=MUTED)
             return
-        rows = 5
+        rows = 4
         sel = min(self.http_log_sel, len(logs) - 1)
         start = max(0, min(sel - rows + 1, len(logs) - rows))
         for i in range(start, min(len(logs), start + rows)):
             e = logs[i]
-            y = 67 + (i - start) * 16
+            y = 79 + (i - start) * 17
             if i == sel:
                 draw.rounded_rectangle((9, y - 1, W - 9, y + 14), radius=3, fill=ROW_SEL)
             line = f"{e['time']} {e['client']} {e['method']} {e['path']} {e['size']}B"
@@ -734,5 +773,5 @@ class HttpUIMixin:
         if v == "srv_resp":
             return "↑↓选择  Enter编辑  M状态码  K模板  Esc返回"
         if self.http_mode == 1:
-            return "G启停  P端口  O响应  E回显  Enter详情  Tab客户端"
+            return "G启停 T监听IP N切换 P端口 O响应 Tab客户端"
         return "Enter发送 T网址 M方法 H头 B内容 V详情 Tab服务端"

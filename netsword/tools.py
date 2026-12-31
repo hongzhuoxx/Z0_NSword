@@ -750,7 +750,7 @@ def run_http_request(
         timings["tls_ms"] = round((time.monotonic() - t2) * 1000.0, 1)
 
     # 4. Send HTTP request & read response
-    req_headers = {"User-Agent": "Z0_NSword/0.2.7", "Accept": "*/*", "Connection": "close"}
+    req_headers = {"User-Agent": "Z0_NSword/0.2.8", "Accept": "*/*", "Connection": "close"}
     req_headers.update(_parse_headers_text(headers_text))
     payload = body.encode("utf-8") if (body and method not in ("GET", "HEAD")) else b""
     if payload and "Content-Length" not in req_headers:

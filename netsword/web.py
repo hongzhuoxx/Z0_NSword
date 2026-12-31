@@ -131,8 +131,10 @@ class EphemeralWebServer:
                         self._send_json({"ok": False}, status=404)
                         return
                     from .http_tool import BODY_TEMPLATES, HEADER_PRESETS, HTTP_METHODS
+                    from .http_bind import device_addresses
                     self._send_json({
                         "ok": True,
+                        "listen_addresses": device_addresses(),
                         "client": wb.client_state(),
                         "server": wb.server.config(),
                         "logs": list(reversed(wb.server.get_logs())),
@@ -249,14 +251,24 @@ class EphemeralWebServer:
                         return
                     if act == "server/config":
                         kw = {}
-                        for k in ("port", "status", "headers", "body", "echo"):
+                        for k in ("port", "status", "headers", "body", "echo", "host"):
                             if k in body:
                                 kw[k] = body[k]
+                        if "host" in kw and kw["host"] is None:
+                            kw["host"] = ""
                         ok, msg = wb.server.set_config(**kw)
                         self._send_json({"ok": ok, "msg": msg, "server": wb.server.config()})
                         return
                     if act == "server/start":
-                        ok, msg = wb.server.start(body.get("port"))
+                        with wb.server._lock:
+                            ok, msg = True, ""
+                            if "host" in body:
+                                kw = {"host": "" if body["host"] is None else body["host"]}
+                                if body.get("port") is not None:
+                                    kw["port"] = body["port"]
+                                ok, msg = wb.server.set_config(**kw)
+                            if ok:
+                                ok, msg = wb.server.start(body.get("port"))
                         self._send_json({"ok": ok, "msg": msg, "server": wb.server.config()})
                         return
                     if act == "server/stop":
