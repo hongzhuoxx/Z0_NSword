@@ -187,83 +187,141 @@ def _hud_dynamic(base, cx, cy, r, phase=0.22, blips=True) -> None:
     base.paste(layer, (0, 0), layer)
 
 
+
 # ---- network graph (LAN topology) behind the sword ---------------------------
-# Node positions in units of the HUD radius, relative to the ring centre.
-NET_NODES = [
-    (-1.22, -0.62, CYAN, 1.0),
-    (-1.34, 0.28, (52, 211, 153), 0.9),
-    (-0.92, 1.02, CYAN, 0.8),
-    (1.22, -0.62, MAGENTA, 1.0),
-    (1.34, 0.28, CYAN, 0.9),
-    (0.92, 1.02, (52, 211, 153), 0.8),
-    (0.0, -1.27, MAGENTA, 0.9),
-    (-0.62, -1.22, CYAN, 0.7),
-    (0.62, -1.22, CYAN, 0.7),
-]
-NET_LINKS = [(0, 1), (1, 2), (3, 4), (4, 5), (6, 7), (6, 8), (7, 0), (8, 3), (2, 5),
-             (0, 6), (3, 6)]
+# Positions and stroke sizes are in units of the reference radius, so the
+# supersampled icon canvases and the small LCD card look equally bright.
+NET_LAYOUTS = {
+    "store": {
+        "nodes": [
+            (-1.43, -0.76, CYAN),     # 0 upper left
+            (-1.57, 0.22, MAGENTA),   # 1 middle left
+            (-1.05, 1.25, CYAN),      # 2 lower left
+            (0.02, 1.34, MAGENTA),    # 3 bottom centre
+            (1.30, 1.25, CYAN),       # 4 lower right
+            (1.57, 0.20, MAGENTA),    # 5 middle right
+        ],
+        "links": [(0, 1, CYAN), (1, 2, MAGENTA), (2, 3, CYAN), (3, 4, MAGENTA),
+                  (4, 5, CYAN)],
+        "spokes": [(0, CYAN), (1, MAGENTA), (2, CYAN), (4, CYAN), (5, MAGENTA)],
+        # (x, y, size, connect to node)
+        "wifi": [(1.22, -0.43, 0.60, 5)],
+        "node": 0.120,
+        "line": 0.055,
+    },
+    "desktop": {
+        "nodes": [
+            (-0.80, -0.76, CYAN),
+            (-1.03, 0.10, MAGENTA),
+            (-0.80, 0.82, CYAN),
+            (0.10, 0.96, MAGENTA),
+            (1.03, 0.35, CYAN),
+            (0.02, -0.93, MAGENTA),
+        ],
+        "links": [(1, 2, MAGENTA), (2, 3, CYAN), (3, 4, MAGENTA), (0, 1, CYAN)],
+        "spokes": [(1, MAGENTA), (4, CYAN)],
+        "wifi": [(0.68, -0.43, 0.56, 4)],
+        "node": 0.15,
+        "line": 0.078,
+    },
+    "card": {
+        "nodes": [
+            (-0.78, -1.55, CYAN),
+            (-0.86, 1.18, MAGENTA),
+            (0.05, 1.42, CYAN),
+            (0.95, 1.12, MAGENTA),
+            (1.16, -0.10, CYAN),
+            (0.85, -1.45, MAGENTA),
+        ],
+        "links": [(1, 2, MAGENTA), (2, 3, CYAN), (3, 4, MAGENTA), (4, 5, CYAN)],
+        "spokes": [(1, MAGENTA), (4, CYAN), (0, CYAN)],
+        "wifi": [(0.05, -1.65, 0.46, -1)],
+        "node": 0.105,
+        "line": 0.055,
+    },
+}
 
 
-def draw_network_graph(base, cx, cy, r, phase=0.22, animate=True, scale=1.0) -> None:
-    """Glowing node-link network around the HUD ring; pulses travel along links."""
-    ss = 3
-    W, H = base.size
-    layer = Image.new("RGBA", (W * ss, H * ss), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    R = r * ss * scale
+def _network_layer(size, cx, cy, r, layout):
+    from PIL import ImageFilter
+
+    spec = NET_LAYOUTS[layout]
+    W, H = size
+    # Icon canvases are already supersampled; the LCD card is not.
+    ss = 3 if W <= 640 else 1
+    R = r * ss
     CX, CY = cx * ss, cy * ss
+    sharp = Image.new("RGBA", (W * ss, H * ss), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sharp)
+    nodes = [(CX + x * R, CY + y * R, col) for x, y, col in spec["nodes"]]
+    lw = max(1, int(round(spec["line"] * R)))
 
-    def P(i):
-        x, y, _, _ = NET_NODES[i]
-        return CX + x * R, CY + y * R
-
-    for a, b in NET_LINKS:
-        d.line((*P(a), *P(b)), fill=CYAN + (235,), width=max(1, int(round(1.7 * ss * scale))))
-    # spokes from outer nodes toward the ring (circuit traces into the core)
-    for i in (0, 1, 3, 4, 6):
-        x, y = P(i)
+    for i, col in spec["spokes"]:
+        x, y, _ = nodes[i]
         vx, vy = x - CX, y - CY
         n = math.hypot(vx, vy) or 1
-        d.line((x, y, CX + vx / n * R * 1.0, CY + vy / n * R * 1.0), fill=MAGENTA + (170,),
-               width=max(1, int(round(1.0 * ss * scale))))
+        target = 1.0 if layout != "desktop" else 0.74
+        d.line((x, y, CX + vx / n * R * target, CY + vy / n * R * target),
+               fill=col + (240,), width=max(1, int(round(lw * 0.85))))
+    for a, b, col in spec["links"]:
+        d.line((nodes[a][0], nodes[a][1], nodes[b][0], nodes[b][1]), fill=col + (255,), width=lw)
+
+    for wx, wy, ws, link in spec["wifi"]:
+        if ws <= 0:
+            continue
+        ox, oy = CX + wx * R, CY + wy * R
+        size_px = ws * R
+        w = max(1, int(round(size_px * 0.115)))
+        for rr in (0.32, 0.61, 0.90):
+            rad = rr * size_px
+            d.arc((ox - rad, oy - rad, ox + rad, oy + rad), 215, 325, fill=CYAN + (255,), width=w)
+        dot = size_px * 0.12
+        d.ellipse((ox - dot, oy - dot, ox + dot, oy + dot), fill=MAGENTA + (255,))
+        if link >= 0:
+            x, y, _ = nodes[link]
+            d.line((ox, oy + dot, x, y), fill=MAGENTA + (245,), width=max(1, int(round(lw * 0.85))))
+
+    nr = spec["node"] * R
+    for x, y, col in nodes:
+        d.ellipse((x - nr, y - nr, x + nr, y + nr), fill=col + (255,),
+                  outline=(8, 14, 30, 255), width=max(1, int(round(nr * 0.14))))
+        cr = nr * 0.43
+        core = tuple(int(c + (255 - c) * 0.65) for c in col)
+        d.ellipse((x - cr, y - cr, x + cr, y + cr), fill=core + (255,))
+
+    halo = sharp.filter(ImageFilter.GaussianBlur(max(1.0, R * 0.09)))
+    halo.putalpha(halo.getchannel("A").point(lambda a: min(255, int(a * 1.7))))
+    halo.alpha_composite(sharp)
+    if ss != 1:
+        halo = halo.resize((W, H), Image.Resampling.LANCZOS)
+    return halo
+
+
+@lru_cache(maxsize=8)
+def _cached_network(size, cx, cy, r, layout):
+    return _network_layer(size, cx, cy, r, layout)
+
+
+def draw_network_graph(base, cx, cy, r, phase=0.22, animate=True, scale=1.0, layout="card") -> None:
+    """Bright glowing node-link network around the HUD ring; pulses travel along links."""
+    rr = r * scale
+    if base.size[0] > 640:
+        layer = _network_layer(tuple(base.size), cx, cy, rr, layout)
+    else:
+        layer = _cached_network(tuple(base.size), round(cx, 2), round(cy, 2), round(rr, 2), layout)
+    if base.mode == "RGBA":
+        base.alpha_composite(layer)
+    else:
+        base.paste(layer, (0, 0), layer)
 
     if animate:
-        for k, (a, b) in enumerate(NET_LINKS):
-            t = (phase * 2 + k * 0.37) % 1.0
-            (x0, y0), (x1, y1) = P(a), P(b)
-            px, py = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-            pr = 1.9 * ss * scale
-            d.ellipse((px - pr, py - pr, px + pr, py + pr), fill=(255, 255, 255, 230))
-
-    for i, (x, y, col, sz) in enumerate(NET_NODES):
-        px, py = P(i)
-        pulse = 0.5 + 0.5 * math.sin((phase + i * 0.13) * math.tau) if animate else 0.6
-        gr = (6.4 + 1.6 * pulse) * ss * sz * scale
-        d.ellipse((px - gr, py - gr, px + gr, py + gr), fill=col + (int(45 + 40 * pulse),))
-        nr = 4.2 * ss * sz * scale
-        d.ellipse((px - nr, py - nr, px + nr, py + nr), fill=(10, 16, 30, 255), outline=col + (255,),
-                  width=max(1, int(round(1.0 * ss * scale))))
-        cr = 1.6 * ss * sz * scale
-        d.ellipse((px - cr, py - cr, px + cr, py + cr), fill=col + (255,))
-
-    layer = layer.resize((W, H), Image.Resampling.LANCZOS)
-    base.paste(layer, (0, 0), layer)
-
-
-def draw_wifi_arcs(base, cx, cy, r, phase=0.22) -> None:
-    """Small Wi-Fi signal symbols (dot + upward arcs) beside the ring."""
-    ss = 3
-    W, H = base.size
-    layer = Image.new("RGBA", (W * ss, H * ss), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    R = r * ss
-    for sx in (-1, 1):
-        ox, oy = cx * ss + sx * R * 1.30, cy * ss + R * 0.98
-        for k, rr in enumerate((0.13, 0.25, 0.37)):
-            rad = rr * R
-            d.arc((ox - rad, oy - rad, ox + rad, oy + rad), 215, 325, fill=CYAN + (235 - 35 * k,),
-                  width=max(1, int(1.3 * ss)))
-        dot = 2.0 * ss
-        d.ellipse((ox - dot, oy - dot, ox + dot, oy + dot), fill=MAGENTA + (255,))
-    layer = layer.resize((W, H), Image.Resampling.LANCZOS)
-    base.paste(layer, (0, 0), layer)
+        spec = NET_LAYOUTS[layout]
+        d = ImageDraw.Draw(base, "RGBA")
+        for k, (a, b, col) in enumerate(spec["links"]):
+            t = (phase + k * 0.29) % 1.0
+            ax, ay, _ = spec["nodes"][a]
+            bx, by, _ = spec["nodes"][b]
+            px = cx + (ax + (bx - ax) * t) * rr
+            py = cy + (ay + (by - ay) * t) * rr
+            pr = max(1.0, spec["node"] * rr * 0.45)
+            d.ellipse((px - pr, py - pr, px + pr, py + pr), fill=(235, 255, 255, 245))

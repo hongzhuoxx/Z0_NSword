@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from netsword.cyber_logo import draw_cyber_sword, draw_hud_reticle, draw_network_graph, draw_wifi_arcs  # noqa: E402
+from netsword.cyber_logo import draw_cyber_sword, draw_hud_reticle, draw_network_graph  # noqa: E402
 
 FONT_PATH = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 CYAN = (0, 240, 255)
@@ -56,10 +56,10 @@ def make_icon(size: int, include_label: bool = True) -> Image.Image:
     cy = int(S * (0.37 if include_label else 0.50))
     r_outer = int(S * (0.255 if include_label else 0.37))
 
-    draw_network_graph(img, cx, cy, r_outer, phase=0.22, animate=False, scale=1.0 if include_label else 0.86)
-    if include_label:
-        draw_wifi_arcs(img, cx, cy, r_outer, phase=0.22)
-    draw_hud_reticle(img, cx, cy, r_outer, phase=0.22)
+    draw_network_graph(img, cx, cy, r_outer, phase=0.22, animate=False,
+                       layout="store" if include_label else "desktop")
+    # Leave room around the desktop HUD ring so its network nodes stay readable.
+    draw_hud_reticle(img, cx, cy, r_outer if include_label else int(r_outer * 0.74), phase=0.22)
     draw_cyber_sword(img, cx, cy, r_outer * (2.45 if include_label else 1.95), -35.0)
 
     if include_label:
