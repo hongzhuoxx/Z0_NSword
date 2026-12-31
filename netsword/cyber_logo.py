@@ -21,19 +21,19 @@ def _rot(cx, cy, x, y, ang):
     return (cx + x * c - y * s, cy + x * s + y * c)
 
 
-def draw_cyber_sword(base, cx, cy, length, angle_deg=0.0, glow=True) -> None:
-    sword = _sword_layer(tuple(base.size), round(cx, 2), round(cy, 2), round(length, 2), round(angle_deg, 2), glow)
+def draw_cyber_sword(base, cx, cy, length, angle_deg=0.0, glow=True, stroke_scale=1.0) -> None:
+    sword = _sword_layer(tuple(base.size), round(cx, 2), round(cy, 2), round(length, 2), round(angle_deg, 2), glow, stroke_scale)
     base.paste(sword, (0, 0), sword)
 
 
 @lru_cache(maxsize=16)
-def _sword_layer(size, cx, cy, length, angle_deg, glow):
+def _sword_layer(size, cx, cy, length, angle_deg, glow, stroke_scale=1.0):
     base = Image.new("RGBA", size, (0, 0, 0, 0))
-    _draw_cyber_sword(base, cx, cy, length, angle_deg, glow)
+    _draw_cyber_sword(base, cx, cy, length, angle_deg, glow, stroke_scale)
     return base
 
 
-def _draw_cyber_sword(base, cx, cy, length, angle_deg=0.0, glow=True) -> None:
+def _draw_cyber_sword(base, cx, cy, length, angle_deg=0.0, glow=True, stroke_scale=1.0) -> None:
     """Draw a cyberpunk energy blade centered at (cx, cy).
 
     length is the full sword length in pixels; angle_deg rotates clockwise from vertical.
@@ -50,10 +50,10 @@ def _draw_cyber_sword(base, cx, cy, length, angle_deg=0.0, glow=True) -> None:
         return _rot(CX, CY, x * L, y * L, ang)
 
     def poly(pts, fill=None, outline=None, width=1.0):
-        d.polygon([P(x, y) for x, y in pts], fill=fill, outline=outline, width=max(1, int(width * ss)))
+        d.polygon([P(x, y) for x, y in pts], fill=fill, outline=outline, width=max(1, int(width * ss * stroke_scale)))
 
     def line(pts, fill, width):
-        d.line([P(x, y) for x, y in pts], fill=fill, width=max(1, int(round(width * ss))), joint="curve")
+        d.line([P(x, y) for x, y in pts], fill=fill, width=max(1, int(round(width * ss * stroke_scale))), joint="curve")
 
     if glow:
         halo = Image.new("RGBA", layer.size, (0, 0, 0, 0))
@@ -96,7 +96,8 @@ def _draw_cyber_sword(base, cx, cy, length, angle_deg=0.0, glow=True) -> None:
     d.ellipse((ex - er, ey - er, ex + er, ey + er), fill=CYAN + (255,))
 
     poly([(-0.035, 0.20), (0.035, 0.20), (0.030, 0.40), (-0.030, 0.40)],
-         fill=(28, 34, 50, 255), outline=(110, 128, 160, 255), width=0.5)
+         fill=(28, 34, 50, 255),
+         outline=(110, 128, 160, 255) if stroke_scale == 1.0 else (0, 190, 210, 255), width=0.5)
     for yy in (0.245, 0.29, 0.335):
         line([(-0.030, yy), (0.030, yy)], CYAN + (210,), 0.7)
 
@@ -325,3 +326,130 @@ def draw_network_graph(base, cx, cy, r, phase=0.22, animate=True, scale=1.0, lay
             py = cy + (ay + (by - ay) * t) * rr
             pr = max(1.0, spec["node"] * rr * 0.45)
             d.ellipse((px - pr, py - pr, px + pr, py + pr), fill=(235, 255, 255, 245))
+
+# ---- circular network emblem shown in the approved home-logo reference -------
+GREEN = (52, 211, 153)
+
+
+def draw_circular_emblem(base, cx, cy, radius, small=False) -> None:
+    """Vertical cyber sword inside a HUD ring surrounded by circular network nodes.
+
+    Coordinates below follow the approved 348x352 reference crop, centered on the sword.
+    """
+    from PIL import ImageFilter
+
+    W, H = base.size
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    # The reference node ring is approximately 147 px; radius denotes that ring.
+    k = radius / 147.0
+    boost = 1.35 if small else 1.0
+
+    def P(x, y):
+        return (cx + (x - 170) * k, cy + (y - 167) * k)
+
+    def width(w):
+        return max(1, int(round(w * k * boost)))
+
+    def line(points, col, w=4.5):
+        pts = [P(x, y) for x, y in points]
+        d.line(pts, fill=col, width=width(w), joint="curve")
+        rr = width(w) / 2
+        for x, y in (pts[0], pts[-1]):
+            d.ellipse((x-rr, y-rr, x+rr, y+rr), fill=col)
+
+    def polar(r, angle):
+        a = math.radians(angle)
+        return (170 + r * math.cos(a), 167 + r * math.sin(a))
+
+    def arc(r, a0, a1, col, w=4.5):
+        n = max(8, int(abs(a1-a0)/3))
+        line([polar(r, a0+(a1-a0)*i/n) for i in range(n+1)], col, w)
+
+    def dot(x, y, r, fill, outline=None, w=1):
+        X, Y = P(x, y)
+        R = r*k
+        d.ellipse((X-R, Y-R, X+R, Y+R), fill=fill, outline=outline,
+                  width=max(1, int(round(w*k))))
+
+    C = CYAN + (255,)
+    M = MAGENTA + (255,)
+    G = GREEN + (255,)
+    dim = CYAN + (190 if small else 165,)
+
+    # Inner segmented HUD ring and outward circuit traces.
+    arc(117, 198, 251, dim, 4.0)
+    arc(117, 289, 342, dim, 4.0)
+    arc(117, 105, 140, dim, 4.0)
+    arc(117, 43, 76, dim, 4.0)
+    arc(135, 207, 228, CYAN + (220,), 4.5)
+    arc(135, 311, 332, CYAN + (220,), 4.5)
+    arc(135, 132, 148, M, 4.5)
+
+    if not small:
+        for angle in list(range(207, 249, 9)) + list(range(294, 336, 9)):
+            line([polar(103, angle), polar(109, angle)], CYAN + (175,), 2.5)
+
+    # Short magenta radar sweep and data blips inside the HUD ring.
+    arc(91, 324, 384, MAGENTA + (210,), 3.0 if not small else 2.8)
+    dot(220, 104, 3.2, MAGENTA + (210,))
+    dot(234, 119, 5.0, GREEN + (255,))
+    dot(91, 226, 5.5 if small else 4.5, C)
+    dot(250, 230, 5.5 if small else 4.5, M)
+
+    # Upper circuit traces connect the nodes to the HUD ring.
+    line([(128, 43), (137, 43), (137, 61), polar(117, 246)], C, 4.0)
+    line([(212, 43), (202, 43), (202, 55), polar(117, 294)], C, 4.0)
+
+    # Short data traces on the left and right.
+    line([(29, 150), (27, 166)], C, 4.0)
+    line([(311, 150), (313, 166)], C, 4.0)
+    line([(59, 208), (60, 218)], dim, 3.0)
+
+    # Lower network connections and the straight cyan bridge at the bottom.
+    line([(34, 226), (55, 280)], C, 5.0)
+    line([(87, 293), (253, 293)], C, 5.0)
+    line([(285, 279), (308, 226)], C, 5.0)
+
+    nodes = [
+        (170, 40, MAGENTA),
+        (99, 47, CYAN),
+        (242, 46, CYAN),
+        (35, 112, CYAN),
+        (306, 111, MAGENTA),
+        (23, 211, GREEN),
+        (317, 209, CYAN),
+        (66, 294, CYAN),
+        (273, 293, GREEN),
+    ]
+    for x, y, col in nodes:
+        nr = 18.0 if small else 17.0
+        dot(x, y, nr, (12, 25, 39, 255), col + (255,), 5.0 if small else 4.2)
+        dot(x, y, 7.0 if small else 6.2, col + (255,))
+
+    # White data pulses with a bright neutral core.
+    for x, y in ((137, 61), (29, 158), (147, 293), (293, 257)):
+        dot(x, y, 7.0, (225, 238, 238, 100))
+        dot(x, y, 5.5 if small else 5.0, (235, 242, 240, 255))
+
+    halo = layer.filter(ImageFilter.GaussianBlur(max(1.0, radius * 0.035)))
+    halo.putalpha(halo.getchannel("A").point(lambda a: min(255, int(a * 1.5))))
+    halo.alpha_composite(layer)
+    base.alpha_composite(halo)
+
+    # Draw the existing sword on a local canvas to avoid oversized allocations.
+    length = 216 * k
+    sw = int(math.ceil(length * 0.6)) + 8
+    sh = int(math.ceil(length * 1.12)) + 8
+    sw += sw % 2
+    sh += sh % 2
+    ox, oy = P(170, 173)
+    left, top = int(round(ox - sw / 2)), int(round(oy - sh / 2))
+    sword = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    stroke = length / (52.0 if small else 70.0)
+    _draw_cyber_sword(sword, ox-left, oy-top, length, 0.0, True, stroke)
+    sword_glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sword_glow.paste(sword, (left, top))
+    glow = sword_glow.filter(ImageFilter.GaussianBlur(max(1.0, radius * 0.025)))
+    base.alpha_composite(glow)
+    base.alpha_composite(sword_glow)
