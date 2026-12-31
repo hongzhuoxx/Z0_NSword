@@ -89,6 +89,16 @@
 | **协议调试** | TCP / UDP 客户端与监听、HTTP 请求（耗时拆分与 TLS 证书）、串口通讯（UART） |
 | **工业协议** | Modbus TCP 点位读写与轮询、西门子 S7 点位读写与轮询 |
 
+## 中英文设置 / Language
+
+- **默认语言**：Z0_NSword（网剑）默认使用中文。
+- **机身切换**：按 `0 回到主菜单第 1 张动态 Logo 卡片，卡片右上角显示 `中 | EN，按 `Enter 或空格键切换中英文。
+- **网页切换**：应用打开时，在浏览器访问 `http://<Zero的IP>:8089，点击页头右上角的 `EN / `中 按钮。
+- **保存与同步**：语言保存在运行应用的用户目录下的 `~/.local/share/netsword/state.json（`lang 字段，`zh 或 `en）。如果设置了 `XDG_DATA_HOME，则保存在该目录下的 `netsword/state.json。机身与网页端同步，退出并重新打开应用后仍保留。
+- 两个应用的语言设置相互独立：切换网剑的语言不会改变 Z0_ClashAP 的语言，反之亦然。
+
+Z0_NSword starts in Chinese by default. On the device, press `0 to return to the first logo card in the main menu, then press `Enter or `Space to switch between Chinese and English. In the web UI, available on port 8089 while the app is open, use the language button at the top right. The choice is saved in `~/.local/share/netsword/state.json and synchronized between the device and the web UI. Z0_NSword and Z0_ClashAP keep separate language settings.
+
 ## 常用按键
 
 - **方向移动**：`↑↓←→` 或 `F/X/Z/C`
