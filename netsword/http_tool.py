@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import errno
+import socketserver
 import json
 import socket
 import threading
@@ -138,6 +140,22 @@ def validate_server_port(port: Any) -> tuple[bool, int, str]:
     return True, p, ""
 
 
+class _DualStackHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "localhost"
+        self.server_port = self.server_address[1]
+
+    def get_request(self):
+        request, addr = super().get_request()
+        if addr[0].startswith("::ffff:"):
+            addr = (addr[0][7:], addr[1])
+        return request, addr
+
+
 class HttpTestServer:
     """Small configurable HTTP server for testing clients (non-root, port >= 1024)."""
 
@@ -240,7 +258,16 @@ class HttpTestServer:
                 do_HEAD = do_OPTIONS = _handle
 
             try:
-                srv = ThreadingHTTPServer(("0.0.0.0", self.port), Handler)
+                srv = None
+                if socket.has_ipv6:
+                    try:
+                        srv = _DualStackHTTPServer(("::", self.port), Handler)
+                    except OSError as e:
+                        if e.errno not in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT,
+                                           errno.ENOPROTOOPT, errno.EADDRNOTAVAIL, errno.ENODEV):
+                            raise
+                if srv is None:
+                    srv = ThreadingHTTPServer(("0.0.0.0", self.port), Handler)
             except OSError as e:
                 self.error = f"监听失败: {e.strerror or e}"
                 return False, self.error

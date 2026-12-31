@@ -762,6 +762,24 @@ PHRASES.update({
     "   内容[B] ": "   body[B] ",
 })
 
+PHRASES.update({'* = 所有地址；可输入 IP 或 IP:端口': '* = all addresses; or enter IP or IP:port',
+ '*、0.0.0.0 或留空 = 所有地址': '*, 0.0.0.0 or empty = all addresses',
+ '* = 所有地址': '* = all addresses',
+ '所有地址': 'all addresses',
+ '无效的监听 IP: ': 'Invalid listen IP: ',
+ '已保存，重新启动监听后生效': 'Saved; restart the listener to apply',
+ '按 [Enter] 开始/停止监听': '[Enter] Start/stop listening',
+ 'Enter启停  T监听IP:端口  S发  E内容  Esc': 'Enter Start/Stop  T Listen IP:port  S Send  E Data  Esc',
+ 'Enter启停  B监听  T目标  S发  E内容  Esc': 'Enter Start/Stop  B Listen  T Target  S Send  E Data  Esc',
+ 'TCP服务监听中 ': 'TCP listening ',
+ 'UDP监听中 ': 'UDP listening ',
+ '无网络连接': 'No network',
+ '监听 IP': 'Listen IP',
+ '停止 UDP 监听': 'Stop UDP listener',
+ '设备 IP: ': 'Device IP: ',
+ '本机: ': 'Local: ',
+ '无法创建监听服务': 'Cannot create listener'})
+
 _SORTED = sorted(PHRASES.items(), key=lambda kv: len(kv[0]), reverse=True)
 
 _COUNT_RE = re.compile(r"(\d)\s*[台个条]")

@@ -313,15 +313,30 @@ class EphemeralWebServer:
                         parent.tcp_mgr.tcp_disconnect()
                     elif act == "send":
                         ok, msg = parent.tcp_mgr.tcp_send(data, is_hex=is_hex, crlf=crlf)
-                    elif act == "listen":
-                        ok, msg = parent.tcp_mgr.tcp_listen(port)
+                    elif act in ("listen", "udp_listen"):
+                        from .listeners import normalize_listen_host
+                        try:
+                            bind_host = normalize_listen_host(body.get("bind_host", "*"))
+                        except ValueError as e:
+                            ok, msg = False, str(e)
+                        else:
+                            listen = parent.tcp_mgr.tcp_listen if act == "listen" else parent.tcp_mgr.udp_listen
+                            ok, msg = listen(port, bind_host)
+                            if ok:
+                                cb = getattr(parent, "listen_changed", None)
+                                if cb:
+                                    cb(bind_host, port)
                     elif act == "stop_server":
                         parent.tcp_mgr.tcp_stop_server()
+                    elif act == "udp_stop":
+                        parent.tcp_mgr.udp_stop()
                     elif act == "udp_send":
                         ok, msg = parent.tcp_mgr.udp_send(host, port, data, is_hex=is_hex, crlf=crlf)
-                    elif act == "udp_listen":
-                        ok, msg = parent.tcp_mgr.udp_listen(port)
-                    self._send_json({"ok": ok, "msg": msg, "status": parent.tcp_mgr.status()})
+                    status = parent.tcp_mgr.status()
+                    if act in ("listen", "udp_listen"):
+                        from .netinfo import list_interfaces
+                        status["local_ips"] = [i["ip"] for i in list_interfaces() if i.get("ip")]
+                    self._send_json({"ok": ok, "msg": msg, "status": status})
                     return
                 if parsed.path == "/api/dns":
                     n = str(body.get("name", "")).strip()

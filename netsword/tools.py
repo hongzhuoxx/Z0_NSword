@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .discovery import PORT_NAMES
+from .listeners import listen_endpoint, normalize_listen_host, open_listener, peer_endpoint
 
 # ---------------------------------------------------------------------------
 # 1. Ping (ICMP via system ping + TCP-Ping fallback)
@@ -327,6 +328,10 @@ class TcpUdpManager:
         self._tcp_peers: list[tuple[socket.socket, str]] = []
         self._udp_server: socket.socket | None = None
         self._udp_server_port = 0
+        self._tcp_server_host = "*"
+        self._udp_server_host = "*"
+        self._tcp_listener_thread = None
+        self._udp_listener_thread = None
         self._stop = threading.Event()
 
     def _log(self, direction: str, peer: str, data: bytes | str) -> None:
@@ -353,6 +358,8 @@ class TcpUdpManager:
                 "tcp_server_port": self._tcp_server_port,
                 "tcp_server_peers": [p for _, p in self._tcp_peers],
                 "udp_server_port": self._udp_server_port,
+                "tcp_server_host": self._tcp_server_host,
+                "udp_server_host": self._udp_server_host,
                 "logs": list(self.logs[-30:]),
             }
 
@@ -424,25 +431,27 @@ class TcpUdpManager:
             except Exception:
                 pass
 
-    def tcp_listen(self, port: int) -> tuple[bool, str]:
+    def tcp_listen(self, port: int, host: str = "*") -> tuple[bool, str]:
         port = int(port)
         if port < 1024 or port > 65535:
             return False, "非root模式仅允许监听 1024-65535"
-        self.tcp_stop_server()
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            srv.bind(("0.0.0.0", port))
-            srv.listen(8)
-            srv.settimeout(0.4)
+            host = normalize_listen_host(host)
+        except ValueError as e:
+            return False, str(e)
+        self.tcp_stop_server()
+        try:
+            srv = open_listener(host, port, socket.SOCK_STREAM)
             with self._lock:
                 self._tcp_server = srv
                 self._tcp_server_port = port
-            self._log("SYS", f":{port}", f"TCP服务监听中 :{port}")
-            threading.Thread(target=self._tcp_accept_loop, args=(srv, port), daemon=True).start()
-            return True, f"监听 :{port}"
+                self._tcp_server_host = host
+            endpoint = listen_endpoint(host, port)
+            self._log("SYS", endpoint, f"TCP服务监听中 {endpoint}")
+            self._tcp_listener_thread = threading.Thread(target=self._tcp_accept_loop, args=(srv, port), daemon=True)
+            self._tcp_listener_thread.start()
+            return True, f"监听 {endpoint}"
         except Exception as e:
-            srv.close()
             return False, str(e)
 
     def _tcp_accept_loop(self, srv: socket.socket, port: int) -> None:
@@ -452,7 +461,7 @@ class TcpUdpManager:
                     break
             try:
                 conn, addr = srv.accept()
-                peer = f"{addr[0]}:{addr[1]}"
+                peer = peer_endpoint(addr)
                 conn.settimeout(0.3)
                 with self._lock:
                     self._tcp_peers.append((conn, peer))
@@ -503,9 +512,17 @@ class TcpUdpManager:
             srv = self._tcp_server
             self._tcp_server = None
             self._tcp_server_port = 0
+            thread = self._tcp_listener_thread
+            self._tcp_listener_thread = None
             peers = list(self._tcp_peers)
             self._tcp_peers = []
         if srv:
+            try:
+                # Wake the accepting thread so the port is released immediately.
+                srv.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self._join_listener(thread)
             try:
                 srv.close()
             except Exception:
@@ -527,7 +544,7 @@ class TcpUdpManager:
             try:
                 resp, addr = s.recvfrom(4096)
                 if resp:
-                    self._log("RX", f"UDP {addr[0]}:{addr[1]}", resp)
+                    self._log("RX", f"UDP {peer_endpoint(addr)}", resp)
             except socket.timeout:
                 pass
             return True, f"UDP已发 {len(data)}B"
@@ -537,24 +554,27 @@ class TcpUdpManager:
         finally:
             s.close()
 
-    def udp_listen(self, port: int) -> tuple[bool, str]:
+    def udp_listen(self, port: int, host: str = "*") -> tuple[bool, str]:
         port = int(port)
         if port < 1024 or port > 65535:
             return False, "非root模式仅允许监听 1024-65535"
-        self.udp_stop_server()
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            s.bind(("0.0.0.0", port))
-            s.settimeout(0.4)
+            host = normalize_listen_host(host)
+        except ValueError as e:
+            return False, str(e)
+        self.udp_stop_server()
+        try:
+            s = open_listener(host, port, socket.SOCK_DGRAM)
             with self._lock:
                 self._udp_server = s
                 self._udp_server_port = port
-            self._log("SYS", f"UDP:{port}", f"UDP监听中 :{port}")
-            threading.Thread(target=self._udp_loop, args=(s,), daemon=True).start()
-            return True, f"UDP监听 :{port}"
+                self._udp_server_host = host
+            endpoint = listen_endpoint(host, port)
+            self._log("SYS", f"UDP {endpoint}", f"UDP监听中 {endpoint}")
+            self._udp_listener_thread = threading.Thread(target=self._udp_loop, args=(s,), daemon=True)
+            self._udp_listener_thread.start()
+            return True, f"UDP监听 {endpoint}"
         except Exception as e:
-            s.close()
             return False, str(e)
 
     def _udp_loop(self, s: socket.socket) -> None:
@@ -564,7 +584,10 @@ class TcpUdpManager:
                     break
             try:
                 data, addr = s.recvfrom(4096)
-                self._log("RX", f"UDP {addr[0]}:{addr[1]}", data)
+                with self._lock:
+                    if self._udp_server is not s:
+                        break
+                self._log("RX", f"UDP {peer_endpoint(addr)}", data)
             except socket.timeout:
                 continue
             except Exception:
@@ -575,11 +598,40 @@ class TcpUdpManager:
             s = self._udp_server
             self._udp_server = None
             self._udp_server_port = 0
+            thread = self._udp_listener_thread
+            self._udp_listener_thread = None
         if s:
+            try:
+                # Wake the UDP receiver; the closed-state check discards this datagram.
+                local = s.getsockname()
+                target = local[0]
+                if target == "::":
+                    target = "::1"
+                elif target == "0.0.0.0":
+                    target = "127.0.0.1"
+                with socket.socket(s.family, socket.SOCK_DGRAM) as wake:
+                    wake.settimeout(0.1)
+                    if s.family == socket.AF_INET6:
+                        wake.sendto(b"", (target, local[1], 0, local[3]))
+                    else:
+                        wake.sendto(b"", (target, local[1]))
+            except OSError:
+                pass
+            self._join_listener(thread)
             try:
                 s.close()
             except Exception:
                 pass
+
+    @staticmethod
+    def _join_listener(thread) -> None:
+        # Closing a socket from another thread may leave the listening port
+        # open until the blocked syscall returns.
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+
+    def udp_stop(self) -> None:
+        self.udp_stop_server()
 
     def close_all(self) -> None:
         self._stop.set()
@@ -698,7 +750,7 @@ def run_http_request(
         timings["tls_ms"] = round((time.monotonic() - t2) * 1000.0, 1)
 
     # 4. Send HTTP request & read response
-    req_headers = {"User-Agent": "Z0_NSword/0.2.6", "Accept": "*/*", "Connection": "close"}
+    req_headers = {"User-Agent": "Z0_NSword/0.2.7", "Accept": "*/*", "Connection": "close"}
     req_headers.update(_parse_headers_text(headers_text))
     payload = body.encode("utf-8") if (body and method not in ("GET", "HEAD")) else b""
     if payload and "Content-Length" not in req_headers:

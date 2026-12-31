@@ -36,7 +36,7 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
 <body>
 <header>
   <div><h1>Z0_NSword 网剑</h1><small id="netMeta">加载中...</small></div>
-  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.6 · 临时网页端</small></div>
+  <div><button id="langBtn" class="btn sec" style="margin-right:8px">EN</button><small>v0.2.7 · 临时网页端</small></div>
 </header>
 <nav>
   <button class="active" onclick="showTab('devices',this)">设备列表</button>
@@ -169,10 +169,17 @@ pre{background:#0a0f18;border:1px solid var(--line);border-radius:6px;padding:10
       <input id="tcpPort" value="8080" placeholder="端口" style="width:80px">
       <button class="btn" onclick="tcpAct('connect')">TCP连接</button>
       <button class="btn sec" onclick="tcpAct('disconnect')">断开</button>
+    </div>
+    <div class="row">
+      <label for="tcpListenHost">监听 IP</label>
+      <input id="tcpListenHost" type="text" value="*" placeholder="* = 所有地址" style="width:140px">
+      <small>*、0.0.0.0 或留空 = 所有地址</small>
       <button class="btn sec" onclick="tcpAct('listen')">TCP监听(&gt;=1024)</button>
       <button class="btn sec" onclick="tcpAct('stop_server')">停监听</button>
       <button class="btn sec" onclick="tcpAct('udp_listen')">UDP监听</button>
+      <button class="btn sec" onclick="tcpAct('udp_stop')">停止 UDP 监听</button>
     </div>
+    <div class="row"><small id="tcpLocalIps"></small></div>
     <div class="row">
       <input id="tcpData" placeholder="发送内容 (文本或 01 02 aa bb)" style="flex:1">
       <label><input type="checkbox" id="tcpHex"> HEX</label>
@@ -377,6 +384,7 @@ function ipNum(ip){return (ip||"").split(".").reduce(function(a,b){return a*256+
 function sortBy(col){SORT.asc=(SORT.col===col)?!SORT.asc:true;SORT.col=col;renderDevices();}
 async function loadState(){
   var r=await fetch("/api/state"); STATE=await r.json();
+  updateTcpLocalIps((STATE.ifaces||[]).map(function(f){return f.ip;}));
   var sel=document.getElementById("ifaceSel");
   if(!sel.options.length && STATE.ifaces.length){
     STATE.ifaces.forEach(function(f,i){var o=document.createElement("option");o.value=i;o.text=f.label+" "+f.iface+" ("+f.ip+")";sel.add(o);});
@@ -439,8 +447,9 @@ async function doHttp(){document.getElementById("httpOut").textContent="请求�
 function renderFavs(){document.getElementById("httpFavs").innerHTML=(STATE.http_favorites||[]).map(function(f,i){return "<button class='btn sec' onclick='useFav("+i+")'>"+esc(f.method+" "+f.name)+"</button>";}).join("");}
 function useFav(i){var f=STATE.http_favorites[i];if(!f)return;document.getElementById("httpMethod").value=f.method;document.getElementById("httpUrl").value=f.url;document.getElementById("httpHeaders").value=f.headers||"";document.getElementById("httpBody").value=f.body||"";}
 async function saveFav(){var u=document.getElementById("httpUrl").value;await fetch("/api/http_fav",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:u.replace(/^https?:\/\//,"").slice(0,22),method:document.getElementById("httpMethod").value,url:u,headers:document.getElementById("httpHeaders").value,body:document.getElementById("httpBody").value})});loadState();}
-async function tcpAct(action){var r=await fetch("/api/tcp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action,host:document.getElementById("tcpHost").value,port:Number(document.getElementById("tcpPort").value||8080),data:document.getElementById("tcpData").value,hex:document.getElementById("tcpHex").checked,crlf:document.getElementById("tcpCrlf").checked})});var d=await r.json();renderTcp(d.status);}
-function renderTcp(st){if(!st)return;var head="TCP客户端: "+(st.tcp_connected?st.tcp_peer:"未连接")+" | TCP监听: "+(st.tcp_server_port||"关")+" (连接:"+(st.tcp_server_peers||[]).length+") | UDP监听: "+(st.udp_server_port||"关")+"\n\n";var logs=(st.logs||[]).map(function(l){return "["+l.ts+"] "+l.dir+" "+l.peer+": "+l.text+(l.hex?("  [HEX: "+l.hex+"]"):"");});document.getElementById("tcpOut").textContent=head+logs.join("\n");}
+async function tcpAct(action){var r=await fetch("/api/tcp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action,host:document.getElementById("tcpHost").value,bind_host:document.getElementById("tcpListenHost").value,port:Number(document.getElementById("tcpPort").value||8080),data:document.getElementById("tcpData").value,hex:document.getElementById("tcpHex").checked,crlf:document.getElementById("tcpCrlf").checked})});var d=await r.json();if(d.status&&d.status.local_ips)updateTcpLocalIps(d.status.local_ips);renderTcp(d.status);if(!d.ok&&d.msg)document.getElementById("tcpOut").textContent=[d.msg,"",document.getElementById("tcpOut").textContent].join(String.fromCharCode(10));}
+function updateTcpLocalIps(ips){var e=document.getElementById("tcpLocalIps");if(e)e.textContent="设备 IP: "+((ips||[]).filter(Boolean).join(", ")||"-");}
+function renderTcp(st){if(!st)return;var head="TCP客户端: "+(st.tcp_connected?st.tcp_peer:"未连接")+" | TCP监听: "+(st.tcp_server_port?((st.tcp_server_host||'*')+":"+st.tcp_server_port+(st.tcp_server_host==='*'?" (所有地址)":"")):"关")+" (连接:"+(st.tcp_server_peers||[]).length+") | UDP监听: "+(st.udp_server_port?((st.udp_server_host||'*')+":"+st.udp_server_port+(st.udp_server_host==='*'?" (所有地址)":"")):"关")+"\n\n";var logs=(st.logs||[]).map(function(l){return "["+l.ts+"] "+l.dir+" "+l.peer+": "+l.text+(l.hex?("  [HEX: "+l.hex+"]"):"");});document.getElementById("tcpOut").textContent=head+logs.join("\n");}
 async function doDns(){document.getElementById("dnsOut").textContent="查询中...";var r=await fetch("/api/dns",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:document.getElementById("dnsName").value,qtype:document.getElementById("dnsType").value,resolver:document.getElementById("dnsSrv").value})});var d=await r.json();var rows=(d.records||[]).map(function(x){return x.type.padEnd(6)+" TTL="+String(x.ttl).padEnd(6)+" "+x.value;});document.getElementById("dnsOut").textContent=d.error?("错误: "+d.error):("服务器: "+d.resolver+" | 状态: "+d.rcode+" | 耗时: "+d.rtt_ms+"ms\n\n"+(rows.join("\n")||"无记录"));}
 async function doTrace(){document.getElementById("traceOut").textContent="路由追踪中...";var r=await fetch("/api/trace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target:document.getElementById("traceTarget").value})});var d=await r.json();if(!d.ok){document.getElementById("traceOut").textContent="错误: "+d.error;return;}var rows=(d.hops||[]).map(function(h){return String(h.hop).padStart(2)+"  "+h.ip.padEnd(16)+" "+(h.rtt_ms!=null?(h.rtt_ms+" ms"):"*");});document.getElementById("traceOut").textContent="目标: "+d.target+" ("+d.target_ip+") · 方式: "+d.method+"\n\n"+rows.join("\n");}
 fetch("/api/meta").then(function(r){return r.json();}).then(function(m){

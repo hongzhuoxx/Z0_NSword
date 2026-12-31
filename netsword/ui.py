@@ -255,6 +255,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         # TCP/UDP
         self.tcp_submode = 0  # 0: TCP客户端, 1: TCP监听, 2: UDP收发
         self.tcp_host = "127.0.0.1"
+        self.listen_host = "*"
         self.tcp_port = 8080
         self.tcp_payload = "hello"
         self.tcp_hex = False
@@ -311,6 +312,11 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             tcp_mgr=self.tcp_mgr,
             port=self.web_port,
         )
+        def on_listen_changed(host: str, port: int) -> None:
+            self.listen_host = host
+            self.tcp_port = port
+
+        self.web_srv.listen_changed = on_listen_changed
         self.web_srv.wifi = self.wifi
         self.web_srv.serial_mgr = self.serial_mgr
         self.web_srv.netcfg = self.nc_mgr
@@ -334,6 +340,8 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         if self.current_screen() == screen:
             return
         self.nav_stack.append(screen)
+        if screen == "tcp" and not self.preview:
+            self.refresh_interfaces()
         if screen == "wifi":
             self.wifi_idx = 0
             self.wifi_view = 0
@@ -681,8 +689,14 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
     def _key_tcp(self, key: str) -> None:
         if key == "M":
             self.tcp_submode = (self.tcp_submode + 1) % 3
+        elif key == "B" or (key == "T" and self.tcp_submode == 1):
+            from .listeners import listen_endpoint
+            self.open_editor("* = 所有地址；可输入 IP 或 IP:端口",
+                             listen_endpoint(self.listen_host, self.tcp_port),
+                             ["*"], self._set_listen_endpoint, allow_empty=True)
         elif key == "T":
-            self.open_editor("主机:端口 (如 192.168.1.10:8080)", f"{self.tcp_host}:{self.tcp_port}", "tcp_host", self._set_tcp_endpoint)
+            from .listeners import listen_endpoint
+            self.open_editor("主机:端口 (如 192.168.1.10:8080)", listen_endpoint(self.tcp_host, self.tcp_port), "tcp_host", self._set_tcp_endpoint)
         elif key == "E":
             self.open_editor("发送内容", self.tcp_payload, [], lambda v: setattr(self, "tcp_payload", v))
         elif key == "H":
@@ -739,10 +753,41 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         self.ping_target = val
         self.store.add_history("ping", val)
 
+    def _set_listen_endpoint(self, val: str) -> None:
+        from .listeners import normalize_listen_host
+        v = val.strip()
+        host, port = v, self.tcp_port
+        try:
+            if v.isdigit() and int(v) <= 65535:
+                # A bare numeric value specifies only the listening port.
+                if not 1024 <= int(v) <= 65535:
+                    raise ValueError("非root模式仅允许监听 1024-65535")
+                host, port = self.listen_host, int(v)
+            elif v.count(":") == 1 or (v.startswith("[") and "]:" in v):
+                host, p = v.rsplit(":", 1)
+                if not p.strip().isdigit() or not 1024 <= int(p.strip()) <= 65535:
+                    raise ValueError("非root模式仅允许监听 1024-65535")
+                port = int(p.strip())
+            host = normalize_listen_host(host)
+        except ValueError as e:
+            self.toast(str(e), 3.0)
+            return
+        self.listen_host = host
+        self.tcp_port = port
+        st = self.tcp_mgr.status()
+        if (self.tcp_submode == 1 and st["server_listening"]) or (self.tcp_submode == 2 and st["udp_listening"]):
+            self.toast("已保存，重新启动监听后生效", 3.0)
+
     def _set_tcp_endpoint(self, val: str) -> None:
-        if ":" in val:
+        val = val.strip()
+        if val.count(":") > 1 and not (val.startswith("[") and "]:" in val):
+            self.tcp_host = val[1:-1] if val.startswith("[") and val.endswith("]") else val
+        elif ":" in val:
             h, p = val.rsplit(":", 1)
-            self.tcp_host = h.strip() or self.tcp_host
+            h = h.strip()
+            if h.startswith("[") and h.endswith("]"):
+                h = h[1:-1]
+            self.tcp_host = h or self.tcp_host
             if p.strip().isdigit():
                 self.tcp_port = max(1, min(65535, int(p.strip())))
         else:
@@ -785,14 +830,18 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
                 self.tcp_mgr.tcp_stop_server()
                 self.toast("已停止监听")
             else:
-                _, msg = self.tcp_mgr.tcp_listen(max(1024, self.tcp_port))
+                if not self.preview:
+                    self.refresh_interfaces()
+                _, msg = self.tcp_mgr.tcp_listen(max(1024, self.tcp_port), self.listen_host)
                 self.toast(msg)
         else:
             if st["udp_listening"]:
                 self.tcp_mgr.udp_stop()
                 self.toast("已停止 UDP 监听")
             else:
-                _, msg = self.tcp_mgr.udp_listen(max(1024, self.tcp_port))
+                if not self.preview:
+                    self.refresh_interfaces()
+                _, msg = self.tcp_mgr.udp_listen(max(1024, self.tcp_port), self.listen_host)
                 self.toast(msg)
 
     def _start_dns(self) -> None:
@@ -936,6 +985,10 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         if screen == "port":
             return "Enter扫描  T目标  M预设  P端口  Esc返回"
         if screen == "tcp":
+            if self.tcp_submode == 1:
+                return "Enter启停  T监听IP:端口  S发  E内容  Esc"
+            if self.tcp_submode == 2:
+                return "Enter启停  B监听  T目标  S发  E内容  Esc"
             return "Enter连/听  S发  T地址  E内容  H:HEX  Esc"
         if screen == "http":
             return self._http_footer()
@@ -1213,27 +1266,68 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         modes = ["TCP客户端", "TCP监听", "UDP收发"]
         st = self.tcp_mgr.status()
         draw.rounded_rectangle((6, 22, W - 6, 40), radius=3, fill=CARD_BG, outline=BORDER)
-        draw.text((10, 25), f"模式[M]: {modes[self.tcp_submode]}  {self.tcp_host}:{self.tcp_port}", font=self.fonts.small, fill=SKY)
+        from .listeners import listen_endpoint
+        listening = self.tcp_submode in (1, 2)
+        active = st["server_listening"] if self.tcp_submode == 1 else st["udp_listening"] if self.tcp_submode == 2 else False
+        prefix = "tcp" if self.tcp_submode == 1 else "udp"
+        bind_host = st.get(prefix + "_server_host", self.listen_host) if active else self.listen_host
+        bind_port = st.get(prefix + "_server_port", self.tcp_port) if active else self.tcp_port
+        if listening:
+            header = f"[M] {modes[self.tcp_submode]} {listen_endpoint(bind_host, bind_port)}"
+            if bind_host == "*":
+                header += " (所有地址)"
+        else:
+            header = f"模式[M]: {modes[self.tcp_submode]}  {listen_endpoint(self.tcp_host, self.tcp_port)}"
+        draw.text((10, 25), trunc(draw, header, self.fonts.small, W - 58), font=self.fonts.small, fill=SKY)
         conn_s = "在线" if (st["client_connected"] or st["server_listening"] or st["udp_listening"]) else "未连"
         pill(draw, W - 40, 24, conn_s, self.fonts.tiny, GREEN_BG if conn_s == "在线" else ROW_BG, GREEN if conn_s == "在线" else MUTED, px=4, h=12)
 
-        draw.rounded_rectangle((6, 44, W - 6, 131), radius=4, fill=ROW_BG, outline=BORDER)
+        log_top = 44
+        if listening:
+            if bind_host == "*":
+                addresses = []
+                for it in self.ifaces:
+                    ip = it.get("ip")
+                    if ip and not ip.startswith("127."):
+                        addresses.append(f"{it.get('iface', '')} {ip}:{bind_port}")
+                if addresses:
+                    idx = int(time.monotonic() / 3) % len(addresses)
+                    local = "本机: " + addresses[idx]
+                    if len(addresses) > 1:
+                        local += f" ({idx + 1}/{len(addresses)})"
+                else:
+                    local = "本机: 无网络连接"
+            else:
+                local = "本机: " + listen_endpoint(bind_host, bind_port)
+            if self.tcp_submode == 2:
+                local = trunc(draw, local, self.fonts.tiny, 190)
+                remote = listen_endpoint(self.tcp_host, self.tcp_port)
+                draw.text((190 + 12, 43), trunc(draw, f"[T] {remote}", self.fonts.tiny, W - 208), font=self.fonts.tiny, fill=MUTED)
+                draw.text((10, 43), local, font=self.fonts.tiny, fill=GREEN)
+            else:
+                draw.text((10, 43), trunc(draw, local, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=GREEN)
+            log_top = 58
+        draw.rounded_rectangle((6, log_top, W - 6, 131), radius=4, fill=ROW_BG, outline=BORDER)
         raw_logs = st.get("logs", [])
-        self.tcp_scroll = max(0, min(self.tcp_scroll, max(0, len(raw_logs) - 5)))
+        count = 4 if listening else 5
+        self.tcp_scroll = max(0, min(self.tcp_scroll, max(0, len(raw_logs) - count)))
         end = len(raw_logs) - self.tcp_scroll
         logs = []
-        for item in raw_logs[max(0, end - 5):end]:
+        for item in raw_logs[max(0, end - count):end]:
             if isinstance(item, dict):
                 logs.append((str(item.get("dir", "")),
                              f"[{item.get('ts', '')}] {item.get('dir', '')} {item.get('peer', '')}: {item.get('text', '')}"))
             else:
                 logs.append(("TX" if "TX" in str(item) else ("RX" if "RX" in str(item) else ""), str(item)))
         if not logs:
-            draw.text((12, 76), "按 [Enter] 连接/监听   [S] 发送   [E] 编辑", font=self.fonts.small, fill=MUTED)
+            if listening:
+                draw.text((12, 78), "按 [Enter] 开始/停止监听", font=self.fonts.small, fill=MUTED)
+            else:
+                draw.text((12, 76), "按 [Enter] 连接/监听   [S] 发送   [E] 编辑", font=self.fonts.small, fill=MUTED)
         else:
             for i, (d, line) in enumerate(logs):
                 col = SKY if d == "TX" else (GREEN if d == "RX" else MUTED)
-                draw.text((10, 48 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=col)
+                draw.text((10, log_top + 4 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=col)
         draw.rounded_rectangle((6, 135, W - 6, 150), radius=3, fill=CARD_BG, outline=BORDER)
         draw.text((10, 137), trunc(draw, f"发送({'HEX' if self.tcp_hex else 'TXT'}): {self.tcp_payload}", self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=TEXT)
 

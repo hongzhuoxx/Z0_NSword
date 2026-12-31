@@ -65,6 +65,34 @@ CHAR_MAP: dict[int, tuple[str, str]] = {
 }
 
 
+# Official Cardputer Zero symbol layer:
+# /usr/share/keymaps/tca8418_keypad_m5stack_keymap.map
+CARDPUTER_SYMBOLS = {
+    26: "!", 27: "@", 39: "#", 40: "$", 41: "%", 43: "^", 51: "&",
+    52: "*", 53: "(", 94: ")",
+    55: "~", 69: "`", 70: "_", 71: "-", 72: "+", 73: "=",
+    74: "[", 75: "]", 76: "{", 77: "}",
+    79: ";", 80: ":", 81: "'", 82: '"', 83: "<", 85: ">",
+    86: chr(92), 89: "|",
+    90: ",", 91: ".", 92: "/", 93: "?",
+}
+
+EXTERNAL_KEYPAD = {
+    55: "*", 71: "7", 72: "8", 73: "9", 74: "-", 75: "4",
+    76: "5", 77: "6", 78: "+", 79: "1", 80: "2", 81: "3",
+    82: "0", 83: ".", 91: ".", 98: "/", 121: ".",
+}
+
+
+def translate_char(code: int, shift: bool = False, cardputer: bool = False) -> str | None:
+    if cardputer and code in CARDPUTER_SYMBOLS:
+        return CARDPUTER_SYMBOLS[code]
+    if not cardputer and code in EXTERNAL_KEYPAD:
+        return EXTERNAL_KEYPAD[code]
+    pair = CHAR_MAP.get(code)
+    return pair[1 if shift else 0] if pair else None
+
+
 class EscHoldTracker:
     """Deterministic state machine for short-press vs long-press Esc."""
 
@@ -132,12 +160,19 @@ class KeyboardInput:
         self._shift_down = False
         self.esc_tracker = EscHoldTracker(long_press_s=long_press_s)
         self._pending: list[tuple[str, str]] = []
+        self._cardputer_fds: set[int] = set()
         self._open_devices()
 
     def _open_devices(self) -> None:
         for path in sorted(glob.glob("/dev/input/event*")):
             try:
                 fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                try:
+                    with open(f"/sys/class/input/{os.path.basename(path)}/device/name", encoding="utf-8") as name_file:
+                        if "tca8418" in name_file.read().lower():
+                            self._cardputer_fds.add(fd)
+                except OSError:
+                    pass
                 self.fds.append(fd)
             except OSError:
                 continue
@@ -195,9 +230,10 @@ class KeyboardInput:
                         self._pending.append(("KEY", "RIGHT"))
                     elif code == KEY_TAB:
                         self._pending.append(("KEY", "TAB"))
-                    elif code in CHAR_MAP:
-                        ch = CHAR_MAP[code][1 if self._shift_down else 0]
-                        self._pending.append(("CHAR", ch))
+                    else:
+                        ch = translate_char(code, self._shift_down, fd in getattr(self, "_cardputer_fds", ()))
+                        if ch is not None:
+                            self._pending.append(("CHAR", ch))
                     continue
                 mapped = NAV_MAP.get(code)
                 if mapped:

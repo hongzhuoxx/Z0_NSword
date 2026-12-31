@@ -167,7 +167,7 @@ class HttpClientTests(Base):
         self.assertEqual(val, "Basic dXNlcjpwYXNz")
         self.assertIsNone(ht.preset_header(11))
         self.assertEqual(len(ht.HEADER_PRESETS), 12)
-        self.assertIn("0.2.6", ht.preset_header(7)[1])
+        self.assertIn("0.2.7", ht.preset_header(7)[1])
 
     def test_header_list_editing_via_keys(self):
         ui = self.open_tool("http", "zh")
@@ -436,7 +436,7 @@ class WebHttpTests(Base):
             self.assertFalse(ui.http_wb.server.running)
             html = urllib.request.urlopen(base + "/", timeout=5).read().decode()
             self.assertIn("hsToggle", html)
-            self.assertIn("v0.2.6", html)
+            self.assertIn("v0.2.7", html)
         finally:
             ui.http_wb.server.stop()
             web.stop()
