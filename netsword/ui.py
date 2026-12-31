@@ -696,7 +696,11 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
                              ["*"], self._set_listen_endpoint, allow_empty=True)
         elif key == "T":
             from .listeners import listen_endpoint
-            self.open_editor("主机:端口 (如 192.168.1.10:8080)", listen_endpoint(self.tcp_host, self.tcp_port), "tcp_host", self._set_tcp_endpoint)
+            def set_remote(v: str) -> None:
+                self._set_tcp_endpoint(v)
+                if self.tcp_submode == 2:
+                    self.tcp_mgr.set_udp_target("manual")
+            self.open_editor("主机:端口 (如 192.168.1.10:8080)", listen_endpoint(self.tcp_host, self.tcp_port), "tcp_host", set_remote)
         elif key == "E":
             self.open_editor("发送内容", self.tcp_payload, [], lambda v: setattr(self, "tcp_payload", v))
         elif key == "H":
@@ -704,9 +708,19 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             self.toast("HEX模式" if self.tcp_hex else "文本模式")
         elif key == "ENTER":
             self._tcp_primary_action()
+        elif key == "N" and self.tcp_submode in (1, 2):
+            msg = self.tcp_mgr.cycle_tcp_target() if self.tcp_submode == 1 else self.tcp_mgr.cycle_udp_target()
+            self.toast(msg)
         elif key == "S":
-            if self.tcp_submode == 2:
-                ok, msg = self.tcp_mgr.udp_send(self.tcp_host, self.tcp_port, self.tcp_payload, self.tcp_hex, self.tcp_crlf)
+            if self.tcp_submode == 1:
+                ok, msg = self.tcp_mgr.tcp_server_send(self.tcp_payload, is_hex=self.tcp_hex, crlf=self.tcp_crlf)
+            elif self.tcp_submode == 2:
+                st = self.tcp_mgr.status()
+                if st["udp_listening"] and st["udp_target"] != "manual" and (
+                        st["udp_last_peer"] or st["udp_target"] != "last"):
+                    ok, msg = self.tcp_mgr.udp_reply(self.tcp_payload, is_hex=self.tcp_hex, crlf=self.tcp_crlf)
+                else:
+                    ok, msg = self.tcp_mgr.udp_send(self.tcp_host, self.tcp_port, self.tcp_payload, self.tcp_hex, self.tcp_crlf)
             else:
                 ok, msg = self.tcp_mgr.tcp_send(self.tcp_payload, self.tcp_hex, self.tcp_crlf)
             self.toast(msg)
@@ -986,9 +1000,9 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
             return "Enter扫描  T目标  M预设  P端口  Esc返回"
         if screen == "tcp":
             if self.tcp_submode == 1:
-                return "Enter启停  T监听IP:端口  S发  E内容  Esc"
+                return "Enter启停 T地址 N对象 S回复 E内容 Esc"
             if self.tcp_submode == 2:
-                return "Enter启停  B监听  T目标  S发  E内容  Esc"
+                return "Enter启停 B监听 T目标 N对象 S发 E内容"
             return "Enter连/听  S发  T地址  E内容  H:HEX  Esc"
         if screen == "http":
             return self._http_footer()
@@ -1299,17 +1313,41 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
                     local = "本机: 无网络连接"
             else:
                 local = "本机: " + listen_endpoint(bind_host, bind_port)
-            if self.tcp_submode == 2:
-                local = trunc(draw, local, self.fonts.tiny, 190)
-                remote = listen_endpoint(self.tcp_host, self.tcp_port)
-                draw.text((190 + 12, 43), trunc(draw, f"[T] {remote}", self.fonts.tiny, W - 208), font=self.fonts.tiny, fill=MUTED)
-                draw.text((10, 43), local, font=self.fonts.tiny, fill=GREEN)
+            draw.text((10, 43), trunc(draw, local, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=GREEN)
+            if self.tcp_submode == 1:
+                peers = st["tcp_server_peers"]
+                if peers:
+                    selected = st["tcp_server_target"]
+                    if selected == "*":
+                        idx = int(time.monotonic() / 3) % len(peers)
+                        peer_line = f"[N] 客户端数 {len(peers)} → 全部 | {peers[idx]}"
+                    else:
+                        peer_line = f"[N] 客户端数 {len(peers)} → {selected}"
+                else:
+                    peer_line = "[N] 暂无客户端连接"
             else:
-                draw.text((10, 43), trunc(draw, local, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=GREEN)
-            log_top = 58
+                remote = listen_endpoint(self.tcp_host, self.tcp_port)
+                target = st["udp_target"]
+                if active and target != "manual" and st["udp_last_peer"]:
+                    if target == "*":
+                        dest = f"全部 ({len(st['udp_peers'])})"
+                    elif target == "last":
+                        dest = st["udp_last_peer"]
+                    else:
+                        dest = target
+                    peer_line = f"[N] UDP 回复 → {dest}"
+                elif active and target != "manual":
+                    peer_line = f"[T] 指定目标 → {remote}"
+                    if not st["udp_last_peer"]:
+                        peer_line += " | 暂无来信"
+                else:
+                    peer_line = f"[T] 指定目标 → {remote}"
+            draw.text((10, 56), trunc(draw, peer_line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=SKY)
+            log_top = 70
         draw.rounded_rectangle((6, log_top, W - 6, 131), radius=4, fill=ROW_BG, outline=BORDER)
         raw_logs = st.get("logs", [])
         count = 4 if listening else 5
+        step = 14 if listening else 16
         self.tcp_scroll = max(0, min(self.tcp_scroll, max(0, len(raw_logs) - count)))
         end = len(raw_logs) - self.tcp_scroll
         logs = []
@@ -1327,7 +1365,7 @@ class NetSwordUI(CardMenuMixin, WifiUIMixin, PlcUIMixin, SerialUIMixin, NetConfi
         else:
             for i, (d, line) in enumerate(logs):
                 col = SKY if d == "TX" else (GREEN if d == "RX" else MUTED)
-                draw.text((10, log_top + 4 + i * 16), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=col)
+                draw.text((10, log_top + 3 + i * step), trunc(draw, line, self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=col)
         draw.rounded_rectangle((6, 135, W - 6, 150), radius=3, fill=CARD_BG, outline=BORDER)
         draw.text((10, 137), trunc(draw, f"发送({'HEX' if self.tcp_hex else 'TXT'}): {self.tcp_payload}", self.fonts.tiny, W - 20), font=self.fonts.tiny, fill=TEXT)
 

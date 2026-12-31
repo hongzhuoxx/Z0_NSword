@@ -123,6 +123,7 @@ class EphemeralWebServer:
                 if parsed.path == "/api/state":
                     st = parent.get_state_cb()
                     st["http_favorites"] = parent.store.get_http_favorites()
+                    st["tcp_status"] = parent.tcp_mgr.status()
                     self._send_json(st)
                     return
                 if parsed.path == "/api/http/state":
@@ -325,6 +326,20 @@ class EphemeralWebServer:
                         parent.tcp_mgr.tcp_disconnect()
                     elif act == "send":
                         ok, msg = parent.tcp_mgr.tcp_send(data, is_hex=is_hex, crlf=crlf)
+                    elif act == "server_send":
+                        target = body.get("target")
+                        ok, msg = parent.tcp_mgr.tcp_server_send(
+                            data, is_hex=is_hex, crlf=crlf,
+                            target=None if target is None else str(target))
+                    elif act == "server_target":
+                        ok, msg = parent.tcp_mgr.set_tcp_target(str(body.get("target", "*")))
+                    elif act == "udp_reply":
+                        target = body.get("target")
+                        ok, msg = parent.tcp_mgr.udp_reply(
+                            data, is_hex=is_hex, crlf=crlf,
+                            target=None if target is None else str(target))
+                    elif act == "udp_target":
+                        ok, msg = parent.tcp_mgr.set_udp_target(str(body.get("target", "last")))
                     elif act in ("listen", "udp_listen"):
                         from .listeners import normalize_listen_host
                         try:

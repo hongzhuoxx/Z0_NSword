@@ -332,6 +332,10 @@ class TcpUdpManager:
         self._udp_server_host = "*"
         self._tcp_listener_thread = None
         self._udp_listener_thread = None
+        self._tcp_target = None  # selected accepted socket; None means all
+        self._udp_peers: dict[str, tuple] = {}
+        self._udp_last = ""
+        self._udp_target = "last"
         self._stop = threading.Event()
 
     def _log(self, direction: str, peer: str, data: bytes | str) -> None:
@@ -360,6 +364,10 @@ class TcpUdpManager:
                 "udp_server_port": self._udp_server_port,
                 "tcp_server_host": self._tcp_server_host,
                 "udp_server_host": self._udp_server_host,
+                "tcp_server_target": next((p for c, p in self._tcp_peers if c is self._tcp_target), "*"),
+                "udp_peers": list(self._udp_peers),
+                "udp_last_peer": self._udp_last,
+                "udp_target": self._udp_target,
                 "logs": list(self.logs[-30:]),
             }
 
@@ -464,7 +472,12 @@ class TcpUdpManager:
                 peer = peer_endpoint(addr)
                 conn.settimeout(0.3)
                 with self._lock:
-                    self._tcp_peers.append((conn, peer))
+                    stale = self._tcp_server is not srv
+                    if not stale:
+                        self._tcp_peers.append((conn, peer))
+                if stale:
+                    conn.close()
+                    break
                 self._log("SYS", peer, "客户端已接入")
                 threading.Thread(target=self._tcp_peer_loop, args=(conn, peer), daemon=True).start()
             except socket.timeout:
@@ -472,39 +485,101 @@ class TcpUdpManager:
             except Exception:
                 break
 
+    def _drop_tcp_peer(self, conn: socket.socket, peer: str, log: bool = True) -> None:
+        with self._lock:
+            existed = any(c is conn for c, _ in self._tcp_peers)
+            self._tcp_peers = [(c, p) for c, p in self._tcp_peers if c is not conn]
+            if self._tcp_target is conn:
+                self._tcp_target = None
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            conn.close()
+        except OSError:
+            pass
+        if existed and log:
+            self._log("SYS", peer, "客户端断开")
+
     def _tcp_peer_loop(self, conn: socket.socket, peer: str) -> None:
         while not self._stop.is_set():
             try:
                 data = conn.recv(4096)
                 if not data:
-                    self._log("SYS", peer, "客户端断开")
                     break
                 self._log("RX", peer, data)
             except socket.timeout:
                 continue
             except Exception:
                 break
+        self._drop_tcp_peer(conn, peer)
+
+    def _select_tcp_peer(self, target: str):
+        # Caller holds self._lock.
+        if target in ("*", "", "all"):
+            self._tcp_target = None
+            return True
+        for c, p in self._tcp_peers:
+            if p == target:
+                self._tcp_target = c
+                return True
+        return False
+
+    def set_tcp_target(self, target: str) -> tuple[bool, str]:
         with self._lock:
-            self._tcp_peers = [(c, p) for c, p in self._tcp_peers if c is not conn]
-        try:
-            conn.close()
-        except Exception:
-            pass
+            if not self._select_tcp_peer(str(target)):
+                return False, f"目标客户端已断开: {target}"
+            selected = next((p for c, p in self._tcp_peers if c is self._tcp_target), "*")
+        return True, "发送目标: " + ("全部" if selected == "*" else selected)
+
+    def cycle_tcp_target(self) -> str:
+        with self._lock:
+            if not self._tcp_peers:
+                self._tcp_target = None
+                return "暂无客户端连接"
+            choices = [None] + [c for c, _ in self._tcp_peers]
+            idx = next((i for i, c in enumerate(choices) if c is self._tcp_target), 0)
+            self._tcp_target = choices[(idx + 1) % len(choices)]
+            selected = next((p for c, p in self._tcp_peers if c is self._tcp_target), "*")
+        return "发送目标: " + ("全部" if selected == "*" else selected)
 
     def tcp_server_broadcast(self, text: str, is_hex: bool = False, crlf: bool = False) -> tuple[bool, str]:
+        return self.tcp_server_send(text, is_hex=is_hex, crlf=crlf, target="*")
+
+    def tcp_server_send(self, text: str, is_hex: bool = False, crlf: bool = False,
+                        target: str | None = None) -> tuple[bool, str]:
         data = parse_payload(text, is_hex=is_hex, append_crlf=crlf)
         with self._lock:
             peers = list(self._tcp_peers)
+            selected = self._tcp_target
         if not peers:
-            return False, "当前无接入客户端"
+            return False, "暂无客户端连接"
+        if target is not None and target not in ("*", "all"):
+            peers = [(c, p) for c, p in peers if p == target]
+            if not peers:
+                return False, f"目标客户端已断开: {target}"
+        elif target is None and selected is not None:
+            peers = [(c, p) for c, p in peers if c is selected]
+            if not peers:
+                return False, "暂无客户端连接"
         sent = 0
+        errors = []
         for c, peer in peers:
             try:
                 c.sendall(data)
                 self._log("TX", peer, data)
                 sent += 1
-            except Exception:
-                pass
+            except Exception as e:
+                errors.append(str(e))
+                self._log("ERR", peer, f"发送失败: {e}")
+                self._drop_tcp_peer(c, peer)
+        if not sent:
+            with self._lock:
+                remaining = bool(self._tcp_peers)
+            return False, (f"发送失败: {errors[-1]}" if remaining else "暂无客户端连接")
+        if errors:
+            return True, f"已回复 {sent} 个客户端，{len(errors)} 个失败"
         return True, f"已回复 {sent} 个客户端"
 
     def tcp_stop_server(self) -> None:
@@ -516,6 +591,7 @@ class TcpUdpManager:
             self._tcp_listener_thread = None
             peers = list(self._tcp_peers)
             self._tcp_peers = []
+            self._tcp_target = None
         if srv:
             try:
                 # Wake the accepting thread so the port is released immediately.
@@ -527,11 +603,16 @@ class TcpUdpManager:
                 srv.close()
             except Exception:
                 pass
-        for c, _ in peers:
+        for c, peer in peers:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             try:
                 c.close()
             except Exception:
                 pass
+            self._log("SYS", peer, "客户端断开")
 
     def udp_send(self, host: str, port: int, text: str, is_hex: bool = False, crlf: bool = False) -> tuple[bool, str]:
         data = parse_payload(text, is_hex=is_hex, append_crlf=crlf)
@@ -569,6 +650,9 @@ class TcpUdpManager:
                 self._udp_server = s
                 self._udp_server_port = port
                 self._udp_server_host = host
+                self._udp_peers = {}
+                self._udp_last = ""
+                self._udp_target = "last"
             endpoint = listen_endpoint(host, port)
             self._log("SYS", f"UDP {endpoint}", f"UDP监听中 {endpoint}")
             self._udp_listener_thread = threading.Thread(target=self._udp_loop, args=(s,), daemon=True)
@@ -584,14 +668,85 @@ class TcpUdpManager:
                     break
             try:
                 data, addr = s.recvfrom(4096)
+                peer = peer_endpoint(addr)
                 with self._lock:
                     if self._udp_server is not s:
                         break
-                self._log("RX", f"UDP {peer_endpoint(addr)}", data)
+                    self._udp_peers[peer] = addr
+                    self._udp_last = peer
+                    while len(self._udp_peers) > 32:
+                        oldest = next(iter(self._udp_peers))
+                        del self._udp_peers[oldest]
+                        if self._udp_target == oldest:
+                            self._udp_target = "last"
+                self._log("RX", f"UDP {peer}", data)
             except socket.timeout:
                 continue
             except Exception:
                 break
+
+    def set_udp_target(self, target: str) -> tuple[bool, str]:
+        target = str(target)
+        with self._lock:
+            if target not in ("last", "manual") and target not in self._udp_peers and target != "*":
+                return False, f"未知的 UDP 对端: {target}"
+            self._udp_target = target
+        return True, self.udp_target_label()
+
+    def udp_target_label(self) -> str:
+        with self._lock:
+            target = self._udp_target
+            last = self._udp_last
+        if target == "manual":
+            return "发送目标: 指定目标"
+        if target == "*":
+            return "发送目标: 全部"
+        peer = last if target == "last" else target
+        if not peer:
+            return "暂无 UDP 来信"
+        return "发送目标: " + peer
+
+    def cycle_udp_target(self) -> str:
+        with self._lock:
+            choices = ["last"] + [p for p in self._udp_peers if p != self._udp_last]
+            if len(self._udp_peers) > 1:
+                choices.append("*")
+            choices.append("manual")
+            idx = choices.index(self._udp_target) if self._udp_target in choices else 0
+            self._udp_target = choices[(idx + 1) % len(choices)]
+        return self.udp_target_label()
+
+    def udp_reply(self, text: str, is_hex: bool = False, crlf: bool = False,
+                  target: str | None = None) -> tuple[bool, str]:
+        data = parse_payload(text, is_hex=is_hex, append_crlf=crlf)
+        with self._lock:
+            s = self._udp_server
+            target = self._udp_target if target is None else target
+            if target == "last":
+                target = self._udp_last
+            if target == "*":
+                peers = list(self._udp_peers.items())
+            elif target and target in self._udp_peers:
+                peers = [(target, self._udp_peers[target])]
+            else:
+                peers = []
+        if not peers:
+            return False, "暂无 UDP 来信"
+        if s is None:
+            return False, "UDP 监听未开启"
+        sent = 0
+        error = ""
+        for peer, addr in peers:
+            try:
+                s.sendto(data, addr)
+                self._log("TX", f"UDP {peer}", data)
+                sent += 1
+            except OSError as e:
+                error = str(e)
+                self._log("ERR", f"UDP {peer}", f"发送失败: {e}")
+        if not sent:
+            return False, f"发送失败: {error}"
+        return True, f"已回复 {sent} 个客户端"
 
     def udp_stop_server(self) -> None:
         with self._lock:
@@ -750,7 +905,7 @@ def run_http_request(
         timings["tls_ms"] = round((time.monotonic() - t2) * 1000.0, 1)
 
     # 4. Send HTTP request & read response
-    req_headers = {"User-Agent": "Z0_NSword/0.2.8", "Accept": "*/*", "Connection": "close"}
+    req_headers = {"User-Agent": "Z0_NSword/0.2.9", "Accept": "*/*", "Connection": "close"}
     req_headers.update(_parse_headers_text(headers_text))
     payload = body.encode("utf-8") if (body and method not in ("GET", "HEAD")) else b""
     if payload and "Content-Length" not in req_headers:

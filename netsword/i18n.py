@@ -793,6 +793,31 @@ PHRASES.update({'监听 IP: * = 所有地址，或输入本机 IP': 'Listen IP: 
  '已在监听 ': 'Already listening ',
  'G启停 T监听IP N切换 P端口 O响应 Tab客户端': 'G Start/Stop T Listen IP N Next P Port O Response Tab Client'})
 
+PHRASES.update({'暂无客户端连接': 'No clients connected',
+ '暂无 UDP 来信': 'No UDP datagrams received',
+ '暂无来信': 'No incoming data',
+ 'UDP 监听未开启': 'UDP listener is not running',
+ '目标客户端已断开: ': 'Target client disconnected: ',
+ '未知的 UDP 对端: ': 'Unknown UDP peer: ',
+ '发送目标: ': 'Send to: ',
+ '发送目标: 全部': 'Send to: all',
+ '发送目标: 指定目标': 'Send to: specified target',
+ '客户端数 ': 'Clients ',
+ 'TCP 回复目标': 'TCP reply target',
+ 'UDP 回复目标': 'UDP reply target',
+ 'TCP 回复': 'TCP reply',
+ 'UDP 回复': 'UDP reply',
+ '全部客户端': 'All clients',
+ '全部 UDP 对端': 'All UDP peers',
+ '最近来信地址': 'Latest sender',
+ '指定目标': 'Specified target',
+ '已连接客户端': 'Connected clients',
+ 'Enter启停 T地址 N对象 S回复 E内容 Esc': 'Enter Start/Stop T Address N Target S Reply E Data Esc',
+ 'Enter启停 B监听 T目标 N对象 S发 E内容': 'Enter Start/Stop B Listen T Address N Target S Send E Data',
+ 'TCP发送': 'TCP send',
+ 'UDP发送': 'UDP send',
+ ' 个失败': ' failed'})
+
 _SORTED = sorted(PHRASES.items(), key=lambda kv: len(kv[0]), reverse=True)
 
 _COUNT_RE = re.compile(r"(\d)\s*[台个条]")
